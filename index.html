@@ -732,6 +732,7 @@ async function refreshAccessToken() {
     if (res.ok && data.access_token) {
       localStorage.setItem('kayan_access_token', data.access_token);
       localStorage.setItem('kayan_refresh_token', data.refresh_token);
+      kayanSyncBioSession();
       return true;
     }
   } catch (e) {
@@ -769,11 +770,8 @@ async function doLogin() {
       var actBtn = document.getElementById('activityLogBtn');
       if (actBtn) actBtn.style.display = isOwner() ? 'inline-block' : 'none';
       if (isOwner()) setTimeout(loadActivityBadge, 1500);
-      // مزامنة كلمة المرور المحفوظة للبصمة إن كانت مفعّلة
-      try {
-        var _b = JSON.parse(localStorage.getItem(KAYAN_BIO_KEY) || 'null');
-        if (_b && _b.email === email && _b.pass !== pass) { _b.pass = pass; localStorage.setItem(KAYAN_BIO_KEY, JSON.stringify(_b)); }
-      } catch(_e) {}
+      // تحديث جلسة البصمة إن كانت مفعّلة لهذا الحساب
+      kayanSyncBioSession();
       // عرض اقتراح البصمة إذا لم تكن مسجلة
       if (!kayanHasBio()) {
         setTimeout(async () => {
@@ -781,7 +779,6 @@ async function doLogin() {
           console.log('Bio available:', avail, 'Has bio:', kayanHasBio());
           if (!avail) { showKayanError('جهازك لا يدعم تسجيل الدخول بالبصمة'); return; }
           window._kayanBioEmail = email;
-          window._kayanBioPass = pass;
           const banner = document.createElement('div');
           banner.id = 'kayan-bio-banner';
           banner.style.cssText = 'position:fixed;bottom:20px;right:16px;left:16px;max-width:420px;margin:0 auto;background:linear-gradient(135deg,#0D2540,#1B3A5C);color:#F0F4F8;border:1px solid rgba(201,168,76,0.4);border-radius:16px;padding:16px 18px;box-shadow:0 8px 30px rgba(0,0,0,0.4);z-index:9998;display:flex;align-items:center;gap:12px;flex-wrap:wrap';
@@ -820,13 +817,30 @@ async function kayanBioAvailable() {
 
 function kayanHasBio() { return !!localStorage.getItem(KAYAN_BIO_KEY); }
 
+// سجل البصمة لا يحفظ كلمة المرور إطلاقاً: فقط معرّف البصمة والبريد ورمز تجديد الجلسة
+function kayanReadBio() {
+  try { return JSON.parse(localStorage.getItem(KAYAN_BIO_KEY) || 'null'); } catch (e) { return null; }
+}
+function kayanSyncBioSession() {
+  var bio = kayanReadBio();
+  if (!bio) return;
+  var hadPass = 'pass' in bio;
+  delete bio.pass; // تنظيف كلمة المرور المحفوظة من النسخ السابقة
+  var refresh = localStorage.getItem('kayan_refresh_token');
+  var sameUser = bio.email === localStorage.getItem('kayan_user_email');
+  if (refresh && sameUser) bio.refresh = refresh;
+  else if (!hadPass && !sameUser) return;
+  localStorage.setItem(KAYAN_BIO_KEY, JSON.stringify(bio));
+}
+kayanSyncBioSession();
+
 async function checkKayanBioOnLoad() {
   if (!kayanHasBio()) return;
   if (!await kayanBioAvailable()) return;
   document.getElementById('kayan-bio-wrap').style.display = 'block';
 }
 
-async function registerKayanBiometric(email, pass) {
+async function registerKayanBiometric(email) {
   try {
     const challenge = new Uint8Array(32);
     crypto.getRandomValues(challenge);
@@ -841,8 +855,9 @@ async function registerKayanBiometric(email, pass) {
     }});
     localStorage.setItem(KAYAN_BIO_KEY, JSON.stringify({
       credId: Array.from(new Uint8Array(credential.rawId)),
-      email, pass
+      email
     }));
+    kayanSyncBioSession();
     return true;
   } catch(e) { return false; }
 }
@@ -887,9 +902,8 @@ function dismissKayanBio() {
 async function activateKayanBio() {
   document.getElementById('kayan-bio-banner')?.remove();
   const email = window._kayanBioEmail;
-  const pass = window._kayanBioPass;
-  if (!email || !pass) return;
-  const ok = await registerKayanBiometric(email, pass);
+  if (!email) return;
+  const ok = await registerKayanBiometric(email);
   const errEl = document.getElementById('loginError');
   if (ok && errEl) {
     errEl.style.color = '#3DAA70';
@@ -898,7 +912,7 @@ async function activateKayanBio() {
 }
 
 async function doKayanBiometricLogin() {
-  const saved = JSON.parse(localStorage.getItem(KAYAN_BIO_KEY) || 'null');
+  const saved = kayanReadBio();
   if (!saved) return;
   const btn = document.querySelector('#kayan-bio-wrap button');
   if (btn) { btn.disabled = true; btn.innerHTML = '<span>⏳</span> جارٍ التحقق...'; }
@@ -913,16 +927,22 @@ async function doKayanBiometricLogin() {
       timeout: 60000
     }});
     // البصمة صحيحة — ندخل تلقائياً
-    var res = await fetch(SUPA_URL + '/auth/v1/token?grant_type=password', {
+    if (!saved.refresh) {
+      document.getElementById('loginError').textContent = 'ادخل بكلمة المرور مرة واحدة لتجديد البصمة';
+      if (btn) { btn.disabled = false; btn.innerHTML = '<span style="font-size:20px">👆</span> دخول بالبصمة'; }
+      return;
+    }
+    var res = await fetch(SUPA_URL + '/auth/v1/token?grant_type=refresh_token', {
       method: 'POST', mode: 'cors',
       headers: { 'Content-Type': 'application/json', 'apikey': SUPA_KEY },
-      body: JSON.stringify({ email: saved.email, password: saved.pass })
+      body: JSON.stringify({ refresh_token: saved.refresh })
     });
     var data = await res.json();
     if (res.ok && data.access_token) {
       localStorage.setItem('kayan_access_token', data.access_token);
       localStorage.setItem('kayan_refresh_token', data.refresh_token);
       localStorage.setItem('kayan_user_email', saved.email);
+      kayanSyncBioSession();
       document.getElementById('loginOverlay').style.display = 'none';
       render();
       setTimeout(loadFromCloud, 500);
@@ -930,11 +950,11 @@ async function doKayanBiometricLogin() {
       if (actBtn) actBtn.style.display = isOwner() ? 'inline-block' : 'none';
       if (isOwner()) setTimeout(loadActivityBadge, 1500);
     } else {
-      if (res.status === 400 || res.status === 401 || data.error_code === 'invalid_credentials') {
-        // كلمة المرور المحفوظة قديمة (تغيّرت) — نحذف البصمة ليُعاد تفعيلها بعد الدخول اليدوي
-        localStorage.removeItem(KAYAN_BIO_KEY);
-        var bw = document.getElementById('kayan-bio-wrap'); if (bw) bw.style.display = 'none';
-        document.getElementById('loginError').textContent = 'تغيّرت كلمة المرور — ادخل بها يدوياً الآن وسيُعرض عليك تفعيل البصمة من جديد';
+      if (res.status === 400 || res.status === 401) {
+        // انتهت الجلسة المحفوظة — تبقى البصمة مسجلة وتتجدد بعد الدخول اليدوي
+        delete saved.refresh;
+        localStorage.setItem(KAYAN_BIO_KEY, JSON.stringify(saved));
+        document.getElementById('loginError').textContent = 'انتهت الجلسة — ادخل بكلمة المرور مرة واحدة لتجديد البصمة';
       } else {
         document.getElementById('loginError').textContent = 'تعذر الدخول (مشكلة اتصال) — حاول مجدداً';
       }
@@ -1087,10 +1107,6 @@ async function changePassword() {
       }
     }
     if (res.ok) {
-      try {
-        var _b2 = JSON.parse(localStorage.getItem(KAYAN_BIO_KEY) || 'null');
-        if (_b2) { _b2.pass = pass1; localStorage.setItem(KAYAN_BIO_KEY, JSON.stringify(_b2)); }
-      } catch(_e) {}
       closeModal();
       alert('✅ تم تغيير كلمة المرور بنجاح. استخدم كلمة المرور الجديدة في المرة القادمة.');
     } else {
@@ -4354,7 +4370,7 @@ function renderCustomReport() {
         var curLbl = e.currency === 'YER' ? '﷼ي' : '﷼س';
         return '<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid rgba(61,170,112,0.1);">'
           + '<span style="display:flex;flex-direction:column;gap:2px;">'
-            + '<span style="color:#F0F4F8;font-size:14px;">' + (e.note || 'دخل إضافي') + '</span>'
+            + '<span style="color:#F0F4F8;font-size:14px;">' + escHtml(e.note || 'دخل إضافي') + '</span>'
             + '<span style="color:#E8C96A;font-size:12px;font-weight:700;">📅 ' + dstr + '</span>'
           + '</span>'
           + '<span style="display:flex;align-items:center;gap:8px;"><span style="font-weight:800;color:#7ECFA0;">' + Number(e.amount).toLocaleString() + ' ' + curLbl + '</span>'
@@ -4370,7 +4386,7 @@ function renderCustomReport() {
         var curLbl = e.currency === 'YER' ? '﷼ي' : '﷼س';
         return '<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid rgba(224,82,82,0.1);">'
           + '<span style="display:flex;flex-direction:column;gap:2px;">'
-            + '<span style="color:#F0F4F8;font-size:14px;">' + (e.note || 'مصروف') + '</span>'
+            + '<span style="color:#F0F4F8;font-size:14px;">' + escHtml(e.note || 'مصروف') + '</span>'
             + '<span style="color:#E8C96A;font-size:12px;font-weight:700;">📅 ' + dstr + '</span>'
           + '</span>'
           + '<span style="display:flex;align-items:center;gap:8px;"><span style="font-weight:800;color:#FF8A8A;">' + Number(e.amount).toLocaleString() + ' ' + curLbl + '</span>'
@@ -4458,12 +4474,12 @@ function buildCustomReportHTML() {
     + '<div class="total">إجمالي المُحصَّل: ' + data.totalRent.toLocaleString() + ' ريال سعودي</div>'
     + '<div class="section">⚡ الدخل الإضافي (كهرباء، ماء، وغيرها)</div>'
     + '<table><thead><tr><th>البيان</th><th>التاريخ</th><th>المبلغ</th></tr></thead><tbody>'
-    + (data.incItems.length === 0 ? '<tr><td colspan="3" style="text-align:center;color:#888;">لا يوجد دخل إضافي</td></tr>' : data.incItems.map(function(e){ return '<tr><td>' + (e.note || 'دخل إضافي') + '</td><td>' + new Date(e.date+'T12:00:00').toLocaleDateString('ar-EG') + '</td><td>' + Number(e.amount).toLocaleString() + ' ' + (e.currency==='YER'?'﷼ي':'﷼س') + '</td></tr>'; }).join(''))
+    + (data.incItems.length === 0 ? '<tr><td colspan="3" style="text-align:center;color:#888;">لا يوجد دخل إضافي</td></tr>' : data.incItems.map(function(e){ return '<tr><td>' + escHtml(e.note || 'دخل إضافي') + '</td><td>' + new Date(e.date+'T12:00:00').toLocaleDateString('ar-EG') + '</td><td>' + Number(e.amount).toLocaleString() + ' ' + (e.currency==='YER'?'﷼ي':'﷼س') + '</td></tr>'; }).join(''))
     + '</tbody></table>'
     + '<div class="total">إجمالي الدخل الإضافي: ' + data.totalIncSAR.toLocaleString() + ' ﷼س' + (data.totalIncYER>0 ? ' + ' + data.totalIncYER.toLocaleString() + ' ﷼ي' : '') + '</div>'
     + '<div class="section">المصاريف</div>'
     + '<table><thead><tr><th>البيان</th><th>التاريخ</th><th>المبلغ</th></tr></thead><tbody>'
-    + (data.expItems.length === 0 ? '<tr><td colspan="3" style="text-align:center;color:#888;">لا توجد مصاريف</td></tr>' : data.expItems.map(function(e){ return '<tr><td>' + (e.note || 'مصروف') + '</td><td>' + new Date(e.date+'T12:00:00').toLocaleDateString('ar-EG') + '</td><td>' + Number(e.amount).toLocaleString() + ' ' + (e.currency==='YER'?'﷼ي':'﷼س') + '</td></tr>'; }).join(''))
+    + (data.expItems.length === 0 ? '<tr><td colspan="3" style="text-align:center;color:#888;">لا توجد مصاريف</td></tr>' : data.expItems.map(function(e){ return '<tr><td>' + escHtml(e.note || 'مصروف') + '</td><td>' + new Date(e.date+'T12:00:00').toLocaleDateString('ar-EG') + '</td><td>' + Number(e.amount).toLocaleString() + ' ' + (e.currency==='YER'?'﷼ي':'﷼س') + '</td></tr>'; }).join(''))
     + '</tbody></table>'
     + '<div class="total">إجمالي المصاريف: ' + data.totalExpSAR.toLocaleString() + ' ﷼س' + (data.totalExpYER>0 ? ' + ' + data.totalExpYER.toLocaleString() + ' ﷼ي' : '') + '</div>'
     + '<div class="summary">'
@@ -4817,7 +4833,7 @@ function renderReport() {
           var dstr = new Date(e.date + 'T12:00:00').toLocaleDateString('ar-EG', {day:'numeric', month:'short', year:'numeric'});
           var curLbl = e.currency === 'YER' ? '﷼ي' : '﷼س';
           return '<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid rgba(61,170,112,0.1);">'
-            + '<span style="display:flex;flex-direction:column;gap:2px;"><span style="color:#F0F4F8;font-size:14px;">' + (e.note || 'دخل إضافي') + '</span><span style="color:#E8C96A;font-size:12px;font-weight:700;">📅 ' + dstr + '</span></span>'
+            + '<span style="display:flex;flex-direction:column;gap:2px;"><span style="color:#F0F4F8;font-size:14px;">' + escHtml(e.note || 'دخل إضافي') + '</span><span style="color:#E8C96A;font-size:12px;font-weight:700;">📅 ' + dstr + '</span></span>'
             + '<span style="display:flex;align-items:center;gap:8px;"><span style="font-weight:800;color:#7ECFA0;">' + Number(e.amount).toLocaleString() + ' ' + curLbl + '</span>'
             + '<button onclick="deleteIncomeEntryUI(\'' + e.id + '\',true)" style="background:none;border:none;color:#FF8A8A;cursor:pointer;font-size:13px;">🗑️</button></span></div>';
         }).join('');
@@ -4832,7 +4848,7 @@ function renderReport() {
           var dstr = new Date(e.date + 'T12:00:00').toLocaleDateString('ar-EG', {day:'numeric', month:'short', year:'numeric'});
           var curLbl = e.currency === 'YER' ? '﷼ي' : '﷼س';
           return '<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid rgba(224,82,82,0.1);">'
-            + '<span style="display:flex;flex-direction:column;gap:2px;"><span style="color:#F0F4F8;font-size:14px;">' + (e.note || 'مصروف') + '</span><span style="color:#E8C96A;font-size:12px;font-weight:700;">📅 ' + dstr + '</span></span>'
+            + '<span style="display:flex;flex-direction:column;gap:2px;"><span style="color:#F0F4F8;font-size:14px;">' + escHtml(e.note || 'مصروف') + '</span><span style="color:#E8C96A;font-size:12px;font-weight:700;">📅 ' + dstr + '</span></span>'
             + '<span style="display:flex;align-items:center;gap:8px;"><span style="font-weight:800;color:#FF8A8A;">' + Number(e.amount).toLocaleString() + ' ' + curLbl + '</span>'
             + '<button onclick="deleteExpenseEntryUI(\'' + e.id + '\',true)" style="background:none;border:none;color:#FF8A8A;cursor:pointer;font-size:13px;">🗑️</button></span></div>';
         }).join('');
