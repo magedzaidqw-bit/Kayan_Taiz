@@ -725,6 +725,9 @@ function kayanShowPending(show) {
     bar.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:#7A2E2E;color:#fff;padding:12px 16px;font-size:13px;font-weight:700;z-index:9999;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;direction:rtl';
     document.body.appendChild(bar);
   }
+  // تنبيه البيانات أولى من دعوة التثبيت
+  var installBar = document.getElementById('install-banner');
+  if (installBar) installBar.style.display = 'none';
   bar.innerHTML = '<span>⚠️ تعديلات لم تُرفع للسحابة (' + count + ') — محفوظة في هذا الجهاز فقط، لا تمسح بيانات المتصفح</span>'
     + '<button onclick="loadFromCloud()" style="background:#fff;color:#7A2E2E;border:none;border-radius:8px;padding:6px 14px;font-family:inherit;font-weight:800;cursor:pointer">إعادة المحاولة</button>';
 }
@@ -5290,6 +5293,51 @@ function installApp() {
 window.addEventListener('appinstalled', function() {
   document.getElementById('installBtn').style.display = 'none';
 });
+</script>
+<!-- INSTALL BANNER -->
+<div id="install-banner" style="display:none;position:fixed;left:12px;right:12px;bottom:12px;z-index:10000;background:#1B2A3F;border:1.5px solid #C9A84C;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:12px 14px;font-family:inherit;direction:rtl">
+  <div style="display:flex;align-items:center;gap:10px">
+    <img src="icon-192.png" alt="" style="width:40px;height:40px;border-radius:10px" onerror="this.style.display='none'">
+    <div style="flex:1;font-size:13px;color:#E8C96A;line-height:1.7"><strong>ثبّت تطبيق كيان</strong>
+      <div id="install-text" style="font-size:12px;color:#A9BAC9">افتحه بنقرة من شاشة جوالك مباشرة</div></div>
+    <button id="install-btn" style="display:none;background:linear-gradient(135deg,#C9A84C,#E8C96A);color:#0D1B2A;border:none;border-radius:8px;padding:8px 16px;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer" onclick="doInstall()">تثبيت</button>
+    <button onclick="dismissInstall()" style="background:none;border:none;font-size:18px;color:#A9BAC9;cursor:pointer" aria-label="إغلاق">✕</button>
+  </div>
+</div>
+<script>
+(function(){
+  var dp = null, KEY = 'kayan_install_dismissed';
+  function standalone(){ try { return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true; } catch(e){ return false; } }
+  function dismissedRecently(){ try { var t = parseInt(localStorage.getItem(KEY)||'0',10); return t && (Date.now()-t) < 7*24*3600*1000; } catch(e){ return false; } }
+  function show(){ if (standalone() || dismissedRecently() || document.getElementById('kayanPendingBar')) return; document.getElementById('install-banner').style.display = 'block'; }
+  window.dismissInstall = function(){ document.getElementById('install-banner').style.display = 'none'; try { localStorage.setItem(KEY, String(Date.now())); } catch(e){} };
+  window.doInstall = async function(){
+    if (!dp) return;
+    dp.prompt();
+    try { await dp.userChoice; } catch(e){}
+    dp = null; document.getElementById('install-banner').style.display = 'none';
+  };
+  window.addEventListener('beforeinstallprompt', function(e){
+    e.preventDefault(); dp = e;
+    document.getElementById('install-btn').style.display = 'inline-block';
+    show();
+  });
+  window.addEventListener('appinstalled', function(){ document.getElementById('install-banner').style.display = 'none'; });
+  var ua = navigator.userAgent || '';
+  var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  // احتياط: إن لم يُطلق المتصفح حدث التثبيت خلال ثوانٍ (أندرويد) نعرض الطريقة اليدوية بدل أن لا يظهر شيء
+  if (/Android/i.test(ua) && !standalone()) {
+    setTimeout(function(){
+      if (dp) return;
+      document.getElementById('install-text').innerHTML = 'من قائمة المتصفح <strong>⋮</strong> اختر <strong>«تثبيت التطبيق»</strong> أو «إضافة إلى الشاشة الرئيسية»';
+      show();
+    }, 4000);
+  }
+  if (isIOS && !standalone()) {
+    document.getElementById('install-text').innerHTML = 'اضغط زر المشاركة <span style="font-size:15px">⎙</span> في المتصفح، ثم اختر <strong>«إضافة إلى الشاشة الرئيسية»</strong>';
+    setTimeout(show, 2500);
+  }
+})();
 </script>
 </body>
 </html>
