@@ -4670,6 +4670,12 @@ async function closeAndArchiveMonth() {
   var y = parseInt(document.getElementById('reportYear')?.value || new Date().getFullYear());
   var monthStart = new Date(y,m-1,1), monthEnd = new Date(y,m,0,23,59,59);
 
+  var monthEndStr = monthEnd.toISOString().slice(0,10);
+  if (periodClosures.some(function(c){ return c.toDate === monthEndStr; })) {
+    alert('هذا الشهر مقفل من قبل (' + MONTHS_AR[m-1] + ' ' + y + '). راجع سجل الإقفالات.');
+    return;
+  }
+
   var totalRentSAR = 0;
   APARTMENTS.forEach(function(a){
     var l = leases[a.id]; if (!l) return;
