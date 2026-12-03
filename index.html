@@ -4054,21 +4054,55 @@ async function confirmTransfer(fromAptId) {
 }
 
 // ── تصدير واستيراد ──
-function exportData() {
+// النسخة الاحتياطية تُقرأ من السحابة مباشرة: إما كاملة أو لا يُنشأ ملف
+const KAYAN_BACKUP_TABLES = ['leases','history','payments','expenses','extra_income','meter_readings','month_closures','activity_log'];
+
+async function fetchWholeTable(name) {
+  var rows = [], page;
+  do {
+    page = await supaRequest(name + '?select=*&order=id&limit=1000&offset=' + rows.length);
+    rows = rows.concat(page);
+  } while (page.length === 1000);
+  return rows;
+}
+
+async function exportData() {
+  if (!isOwner()) { alert('النسخة الاحتياطية متاحة للمالك فقط.'); return false; }
+  var tables = {};
+  try {
+    if (_kayanSaveTimer) { clearTimeout(_kayanSaveTimer); _kayanSaveTimer = null; await _saveDataNow(); }
+    await kayanFlush();
+    for (const name of KAYAN_BACKUP_TABLES) tables[name] = await fetchWholeTable(name);
+    // رمز منتهٍ يُعيد جداول فارغة بدل الخطأ، فلا تُنشئ ملفاً ناقصاً
+    if (!getAccessToken() || (!tables.leases.length && !tables.history.length)) throw new Error('empty backup');
+  } catch (e) {
+    console.error('backup error:', e);
+    alert('⚠️ لم تُنشأ النسخة الاحتياطية.\nتأكد من الإنترنت ثم أعد المحاولة.');
+    return false;
+  }
   const data = {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     leases: leases,
-    history: history
+    history: history,
+    tables: tables
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  const date = new Date().toLocaleDateString("ar-YE").replace(/\//g, "-");
   a.href = url;
-  a.download = `كيان-نسخة-احتياطية-${date}.json`;
+  a.download = `كيان-نسخة-احتياطية-${new Date().toLocaleDateString('en-CA')}.json`;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 10000);
+  localStorage.setItem('kayan_last_backup', String(Date.now()));
+  alert('✅ حُفظت النسخة الاحتياطية الكاملة:\n'
+    + 'العقود ' + tables.leases.length + '، السجل ' + tables.history.length + '، المدفوعات ' + tables.payments.length
+    + '، المصروفات ' + tables.expenses.length + '، الدخل الإضافي ' + tables.extra_income.length
+    + '، العدادات ' + tables.meter_readings.length + '، الإقفالات ' + tables.month_closures.length
+    + '\n\nالملف يحوي هويات المستأجرين، فاحفظه في مكان آمن.');
+  return true;
 }
 
 function importData(event) {
@@ -4080,12 +4114,12 @@ function importData(event) {
       const data = JSON.parse(e.target.result);
       if (!data.leases || !data.history) { alert("الملف غير صحيح أو تالف"); return; }
       if (!isOwner()) { alert('استعادة النسخة الاحتياطية متاحة للمالك فقط.'); return; }
-      if (!confirm("سيتم استبدال جميع البيانات الحالية بالنسخة الاحتياطية. هل أنت متأكد؟")) return;
+      if (!confirm("الاستيراد يستعيد العقود وسجل المستأجرين فقط، ويستبدل الموجود منها. بقية البيانات لا تتغير. هل أنت متأكد؟")) return;
       leases  = data.leases;
       history = data.history;
       saveData();
       render();
-      alert("✅ تم الاستيراد بنجاح!");
+      alert("✅ تم استيراد العقود والسجل.");
     } catch(err) {
       alert("حدث خطأ أثناء قراءة الملف");
     }
@@ -5205,7 +5239,6 @@ function showBackupReminder() {
   d.appendChild(box); document.body.appendChild(d);
 }
 function doBackupNow() {
-  localStorage.setItem('kayan_last_backup', String(Date.now()));
   var el=document.getElementById('backupOverlay'); if(el) el.remove(); exportData();
 }
 function remindLater() {
