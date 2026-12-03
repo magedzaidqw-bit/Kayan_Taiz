@@ -975,6 +975,9 @@ function logout() {
   if (err) err.textContent = '';
   var pass = document.getElementById('loginPass');
   if (pass) pass.value = '';
+  // إعادة زر البصمة لحالته بعد دخول سابق بها
+  var bioBtn = document.querySelector('#kayan-bio-wrap button');
+  if (bioBtn) { bioBtn.disabled = false; bioBtn.innerHTML = '<span style="font-size:20px">👆</span> دخول بالبصمة'; }
 }
 
 // ── سجل العمليات والإشعارات ──
