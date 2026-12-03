@@ -4241,7 +4241,7 @@ async function addExpenseEntry(dateStr, amount, currency, note) {
       prefer: 'resolution=merge-duplicates,return=minimal'
     });
   } catch (e) {
-    console.error('expense save error:', e); showKayanError('تعذر حفظ المصروف في السحابة — تحقق من إنشاء جدول expenses');
+    console.error('expense save error:', e); showKayanError(kayanQueue().length ? 'المصروف محفوظ في هذا الجهاز، ولم يُرفع للسحابة بعد' : 'تعذر حفظ المصروف في السحابة، أعد المحاولة');
   }
   return entry;
 }
@@ -4293,7 +4293,7 @@ async function addIncomeEntry(dateStr, amount, currency, note) {
       prefer: 'resolution=merge-duplicates,return=minimal'
     });
   } catch (e) {
-    console.error('income save error:', e); showKayanError('تعذر حفظ الدخل في السحابة — تحقق من إنشاء جدول extra_income');
+    console.error('income save error:', e); showKayanError(kayanQueue().length ? 'الدخل محفوظ في هذا الجهاز، ولم يُرفع للسحابة بعد' : 'تعذر حفظ الدخل في السحابة، أعد المحاولة');
   }
   return entry;
 }
