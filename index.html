@@ -668,7 +668,74 @@ function getAccessToken() {
   return localStorage.getItem('kayan_access_token') || '';
 }
 
-async function supaFetch(path, options) {
+// ── طابور الكتابة: لا يضيع تعديل إذا تعثر الاتصال ──
+// كل كتابة تُسجَّل في الجهاز أولاً، ثم تُرسل بالترتيب، ولا تُحذف من الطابور إلا بعد نجاحها
+const KAYAN_QUEUE_KEY = 'kayan_pending_writes';
+var _kayanFlushing = null;
+var _kayanWriteGen = 0;
+
+function kayanQueue() {
+  try { return JSON.parse(localStorage.getItem(KAYAN_QUEUE_KEY) || '[]'); } catch (e) { return []; }
+}
+function kayanSetQueue(q) { localStorage.setItem(KAYAN_QUEUE_KEY, JSON.stringify(q)); }
+
+function supaFetch(path, options) {
+  var method = (options && options.method) || 'GET';
+  if (method === 'GET' || path.indexOf('activity_log') === 0) return supaRequest(path, options);
+  var entry = { id: Date.now() + '_' + Math.random().toString(36).slice(2), path: path, options: options };
+  var q = kayanQueue();
+  // حفظ العقود والسجل يرسل الجدول كاملاً، فتكفي أحدث نسخة منه
+  if (method === 'POST' && /^(leases|history)\?/.test(path)) q = q.filter(function(x) { return !(x.path === path && x.options.method === 'POST'); });
+  q.push(entry);
+  _kayanWriteGen++;
+  try { kayanSetQueue(q); } catch (e) { return supaRequest(path, options); }
+  return kayanFlush().then(function() { return []; }, function(err) {
+    if (kayanQueue().some(function(x) { return x.id === entry.id; })) throw err;
+    return [];
+  });
+}
+
+function kayanFlush() {
+  if (_kayanFlushing) return _kayanFlushing;
+  if (!kayanQueue().length) { kayanShowPending(false); return Promise.resolve(); }
+  _kayanFlushing = (async function() {
+    var failed = false;
+    try {
+      var q;
+      while ((q = kayanQueue()).length) {
+        var e = q[0];
+        await supaRequest(e.path, e.options);
+        kayanSetQueue(kayanQueue().filter(function(x) { return x.id !== e.id; }));
+      }
+    } catch (err) { failed = true; throw err; }
+    finally { _kayanFlushing = null; kayanShowPending(failed); }
+  })();
+  return _kayanFlushing;
+}
+
+// تنبيه ثابت لا يختفي ما دام هناك تعديل لم يصل للسحابة
+function kayanShowPending(show) {
+  var bar = document.getElementById('kayanPendingBar');
+  var count = kayanQueue().length;
+  if (!count) { if (bar) bar.remove(); return; }
+  if (!show && !bar) return;
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'kayanPendingBar';
+    bar.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:#7A2E2E;color:#fff;padding:12px 16px;font-size:13px;font-weight:700;z-index:9999;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;direction:rtl';
+    document.body.appendChild(bar);
+  }
+  bar.innerHTML = '<span>⚠️ تعديلات لم تُرفع للسحابة (' + count + ') — محفوظة في هذا الجهاز فقط، لا تمسح بيانات المتصفح</span>'
+    + '<button onclick="loadFromCloud()" style="background:#fff;color:#7A2E2E;border:none;border-radius:8px;padding:6px 14px;font-family:inherit;font-weight:800;cursor:pointer">إعادة المحاولة</button>';
+}
+
+window.addEventListener('online', function() { if (localStorage.getItem('kayan_access_token')) loadFromCloud(); });
+// إغلاق الصفحة قبل انتهاء مهلة الحفظ: سجّل التعديل في الطابور فوراً
+window.addEventListener('pagehide', function() {
+  if (_kayanSaveTimer) { clearTimeout(_kayanSaveTimer); _kayanSaveTimer = null; _saveDataNow(); }
+});
+
+async function supaRequest(path, options) {
   var url = SUPA_URL + '/rest/v1/' + path;
   var token = getAccessToken();
   var headers = {
@@ -1141,6 +1208,7 @@ async function saveDataSync() {
   await _doSaveData();
 }
 async function _doSaveData() {
+  _kayanSaveTimer = null;
   if (_kayanSaveInFlight) { _kayanSaveTimer = setTimeout(_doSaveData, 400); return; }
   _kayanSaveInFlight = true;
   try { await _saveDataNow(); } finally { _kayanSaveInFlight = false; }
@@ -1173,8 +1241,9 @@ async function _saveDataNow() {
       rating_note: l.ratingNote || '',
       is_renewal: !!l.isRenewal
     };});
+    const writes = [];
     if (leasesArr.length > 0) {
-      await supaFetch('leases?on_conflict=apt_id', {method:'POST', body:leasesArr, prefer:'resolution=merge-duplicates,return=minimal'});
+      writes.push(supaFetch('leases?on_conflict=apt_id', {method:'POST', body:leasesArr, prefer:'resolution=merge-duplicates,return=minimal'}));
     }
 
     const histArr = [];
@@ -1213,8 +1282,9 @@ async function _saveDataNow() {
       });
     });
     if (histArr.length > 0) {
-      await supaFetch('history?on_conflict=record_id', {method:'POST', body:histArr, prefer:'resolution=merge-duplicates,return=minimal'});
+      writes.push(supaFetch('history?on_conflict=record_id', {method:'POST', body:histArr, prefer:'resolution=merge-duplicates,return=minimal'}));
     }
+    await Promise.all(writes);
 
     ind.textContent = "☁️ محفوظ في السحابة";
     ind.style.color = "rgba(255,255,255,0.7)";
@@ -1244,17 +1314,20 @@ async function deleteFromSupabase(table, column, value) {
 async function loadFromCloud() {
   const ind = document.getElementById("saveIndicator");
   // تحميل صامت في الخلفية بدون إشعار مزعج
+  // لا تستبدل بيانات الجهاز قبل رفع كل ما لم يُرفع
+  if (_kayanSaveTimer || _kayanSaveInFlight) { setTimeout(loadFromCloud, 1500); return; }
+  try { await kayanFlush(); } catch (e) { console.error('pending upload error:', e); kayanShowPending(true); return; }
+  const gen = _kayanWriteGen;
   try {
     const lData = await supaFetch('leases?select=*');
     const hData = await supaFetch('history?select=*');
-    let pData = [];
-    try { pData = await supaFetch('payments?select=*'); } catch(e) { pData = []; }
-    let mData = [];
-    try { mData = await supaFetch('meter_readings?select=*'); } catch(e) { mData = []; }
-    let exData = [];
-    try { exData = await supaFetch('expenses?select=*'); } catch(e) { exData = []; }
-    let incData = [];
-    try { incData = await supaFetch('extra_income?select=*'); } catch(e) { incData = []; }
+    const pData = await supaFetch('payments?select=*');
+    const mData = await supaFetch('meter_readings?select=*');
+    const exData = await supaFetch('expenses?select=*');
+    const incData = await supaFetch('extra_income?select=*');
+    const clData = await supaFetch('month_closures?select=*');
+    // حدث تعديل أثناء التحميل: لا تستبدله بنسخة أقدم، وأعد التحميل بعده
+    if (gen !== _kayanWriteGen || _kayanSaveTimer || _kayanSaveInFlight) { setTimeout(loadFromCloud, 1500); return; }
 
     leases = {};
     (lData || []).forEach(function(r) {
@@ -1355,8 +1428,6 @@ async function loadFromCloud() {
     });
     localStorage.setItem("kayan_income_entries", JSON.stringify(incomeEntries));
 
-    let clData = [];
-    try { clData = await supaFetch('month_closures?select=*'); } catch(e) { clData = []; }
     periodClosures = (clData || []).map(function(r){
       return { id: r.id, fromDate: r.from_date, toDate: r.to_date, totalRent: r.total_rent, totalIncSAR: r.total_inc_sar||0, totalIncYER: r.total_inc_yer||0, totalExpSAR: r.total_exp_sar, totalExpYER: r.total_exp_yer, exchangeRate: r.exchange_rate||0, salaries: r.salaries||0, netProfit: r.net_profit, closedAt: r.closed_at };
     });
