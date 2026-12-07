@@ -2880,33 +2880,59 @@ async function confirmVacate(aptId) {
   var confirmBtn = document.querySelector('[onclick="confirmVacate(' + aptId + ')"]');
   if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = '⏳ جارِ الحفظ على السحابة...'; }
 
-  if (!history[aptId]) history[aptId] = [];
-  history[aptId].push({ ...old,
+  // الإخلاء عملية واحدة على السحابة: السجل + حذف العقد + قراءة العداد، تنجح كلها أو لا يُحفظ شيء
+  var vNow = new Date();
+  var histEntry = { ...old,
     price: finalPrice,
-    endedAt: new Date().toISOString(), reason: 'إخلاء',
+    endedAt: vNow.toISOString(), reason: 'إخلاء',
     elecMeterOut: elecOut,
     waterMeterOut: waterOut,
     elecPrice: vcPrices.elec, waterPrice: vcPrices.water,
     elecAmount: vcPrices.elecAmt, waterAmount: vcPrices.waterAmt,
     recordId: generateRecordId(aptId, old.startDate, old.endDate)
-  });
-  delete leases[aptId];
+  };
+  var numOrNull = function(v) { return v != null && v !== '' ? parseFloat(v) : null; };
+  var rpcHist = {
+    record_id: histEntry.recordId, tenant_name: old.tenantName, tenant_id: old.tenantId || '',
+    tenant_id_type: old.tenantIdType || 'بطاقة شخصية', tenant_phone: old.tenantPhone || '',
+    nationality: old.nationality || '', companions: parseInt(old.companions) || 0,
+    deposit: parseFloat(old.deposit) || 300, start_date: old.startDate || null, end_date: old.endDate || null,
+    duration: String(old.months || '1'), price: parseFloat(finalPrice) || 0, reason: 'إخلاء', notes: old.notes || '',
+    contract_num: old.contractNum || null, elec_meter_in: old.elecMeterIn || null, water_meter_in: old.waterMeterIn || null,
+    elec_meter_out: elecOut || null, water_meter_out: waterOut || null,
+    tenant_rating: old.tenantRating || 'ok', rating_note: old.ratingNote || '',
+    ended_at: histEntry.endedAt, is_renewal: !!old.isRenewal,
+    elec_price: numOrNull(vcPrices.elec), water_price: numOrNull(vcPrices.water),
+    elec_amount: numOrNull(vcPrices.elecAmt), water_amount: numOrNull(vcPrices.waterAmt)
+  };
+  var rpcMeter = (elecOut || waterOut) ? {
+    year: vNow.getFullYear(), month: vNow.getMonth() + 1,
+    elec: numOrNull(elecOut), water: numOrNull(waterOut), recorded_at: vNow.toISOString()
+  } : null;
 
   try {
+    // لا نبدأ والطابور فيه تعديلات قديمة: قد تعيد العقد بعد حذفه
     await saveDataSync();
-    await deleteFromSupabase('leases', 'apt_id', aptId);
-    // تسجيل قراءة الخروج تلقائياً كـ"قراءة الشهر" لشهر الإخلاء نفسه — يغطي حالة الإخلاء قبل اكتمال الشهر
-    if (elecOut || waterOut) {
-      var vNow = new Date();
-      await saveMeterReading(aptId, vNow.getFullYear(), vNow.getMonth()+1, elecOut, waterOut);
-    }
-    logActivity('إخلاء شقة', 'شقة ' + aptId + ' — ' + (old.tenantName||'') + (priceNote ? ' (تصحيح سعر تلقائي)' : ''));
-    render(); closeModal();
+    await kayanFlush();
+    await supaRequest('rpc/vacate_lease', { method: 'POST', body: { p_apt_id: String(aptId), p_hist: rpcHist, p_meter: rpcMeter } });
   } catch (e) {
     console.error('vacate save error:', e);
     if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'تأكيد الإخلاء'; }
-    alert('⚠️ تعذّر حفظ الإخلاء على السحابة (مشكلة اتصال). البيانات محفوظة محلياً على هذا الجهاز فقط حالياً — لا تقفل الشاشة أو تبدّل تطبيق، واضغط "تأكيد الإخلاء" مرة ثانية لإعادة المحاولة بعد التأكد من الإنترنت.');
+    alert('⛔ لم يتم الإخلاء ولم يُحفظ أي شيء. تحقق من الاتصال بالإنترنت ثم اضغط «تأكيد الإخلاء» مرة أخرى.');
+    return;
   }
+  // نجح على السحابة: حدّث نسخة الجهاز
+  if (!history[aptId]) history[aptId] = [];
+  history[aptId].push(histEntry);
+  delete leases[aptId];
+  localStorage.setItem("kayan_leases", JSON.stringify(leases));
+  localStorage.setItem("kayan_history", JSON.stringify(history));
+  if (elecOut || waterOut) {
+    meterReadings[meterKey(aptId, vNow.getFullYear(), vNow.getMonth()+1)] = { elec: elecOut, water: waterOut, recordedAt: vNow.toISOString() };
+    localStorage.setItem('kayan_meters', JSON.stringify(meterReadings));
+  }
+  logActivity('إخلاء شقة', 'شقة ' + aptId + ' — ' + (old.tenantName||'') + (priceNote ? ' (تصحيح سعر تلقائي)' : ''));
+  render(); closeModal();
 }
 
 
