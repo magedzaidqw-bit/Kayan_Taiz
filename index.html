@@ -2753,25 +2753,60 @@ async function saveRenew(aptId) {
     }
     var rnPrices = readUtilPrices('rn');
     if (!rnPrices) return;
-    if (!history[aptId]) history[aptId] = [];
-    history[aptId].push({ ...old, endedAt: new Date().toISOString(), reason: "تجديد",
+    var rnNow = new Date();
+    var rnHist = { ...old, endedAt: rnNow.toISOString(), reason: "تجديد",
       elecMeterOut: form.elecMeterIn, waterMeterOut: form.waterMeterIn,
       elecPrice: rnPrices.elec, waterPrice: rnPrices.water,
       elecAmount: rnPrices.elecAmt, waterAmount: rnPrices.waterAmt,
-      recordId: generateRecordId(aptId, old.startDate, old.endDate) });
-  }
-  leases[aptId] = { ...form, aptId, isRenewal: true };
-  var renewBtn = document.querySelector('.btn-save');
-  if (renewBtn) { renewBtn.disabled = true; renewBtn.textContent = '⏳ جارِ الحفظ على السحابة...'; }
-  try {
-    await saveDataSync();
+      recordId: generateRecordId(aptId, old.startDate, old.endDate) };
+    // التجديد يحمل رقم العقد الأصلي وتقييم المستأجر (النموذج لا يتضمنهما)
+    var rnLease = { ...form, aptId, isRenewal: true,
+      contractNum: old.contractNum, tenantRating: old.tenantRating, ratingNote: old.ratingNote };
+    var rnNum = function(v) { return v != null && v !== '' ? parseFloat(v) : null; };
+    var rpcOld = {
+      record_id: rnHist.recordId, tenant_name: old.tenantName, tenant_id: old.tenantId || '',
+      tenant_id_type: old.tenantIdType || 'بطاقة شخصية', tenant_phone: old.tenantPhone || '',
+      nationality: old.nationality || '', companions: parseInt(old.companions) || 0,
+      deposit: parseFloat(old.deposit) || 300, start_date: old.startDate || null, end_date: old.endDate || null,
+      duration: String(old.months || '1'), price: parseFloat(old.price) || 0, reason: 'تجديد', notes: old.notes || '',
+      contract_num: old.contractNum || null, elec_meter_in: old.elecMeterIn || null, water_meter_in: old.waterMeterIn || null,
+      elec_meter_out: form.elecMeterIn || null, water_meter_out: form.waterMeterIn || null,
+      tenant_rating: old.tenantRating || 'ok', rating_note: old.ratingNote || '',
+      ended_at: rnHist.endedAt, is_renewal: !!old.isRenewal,
+      elec_price: rnNum(rnPrices.elec), water_price: rnNum(rnPrices.water),
+      elec_amount: rnNum(rnPrices.elecAmt), water_amount: rnNum(rnPrices.waterAmt)
+    };
+    var rpcNew = {
+      tenant_name: form.tenantName, tenant_id: form.tenantId || '', tenant_id_type: form.tenantIdType || 'بطاقة شخصية',
+      tenant_phone: form.tenantPhone || '', nationality: form.nationality || '',
+      companions: parseInt(form.companions) || 0, deposit: parseFloat(form.deposit) || 300,
+      start_date: form.startDate || null, end_date: form.endDate || null, duration: String(form.months || '1'),
+      price: parseFloat(form.price) || 0, notes: form.notes || '', contract_num: old.contractNum || null,
+      rented_at: form.rentedAt, elec_meter_in: form.elecMeterIn || null, water_meter_in: form.waterMeterIn || null,
+      tenant_rating: old.tenantRating || 'ok', rating_note: old.ratingNote || '', is_renewal: true
+    };
+    var renewBtn = document.querySelector('.btn-save');
+    if (renewBtn) { renewBtn.disabled = true; renewBtn.textContent = '⏳ جارِ الحفظ على السحابة...'; }
+    try {
+      // لا نبدأ والطابور فيه تعديلات قديمة
+      await saveDataSync();
+      await kayanFlush();
+      await supaRequest('rpc/renew_lease', { method: 'POST', body: { p_apt_id: String(aptId), p_hist: rpcOld, p_lease: rpcNew } });
+    } catch (e) {
+      console.error('renew save error:', e);
+      if (renewBtn) { renewBtn.disabled = false; renewBtn.textContent = 'حفظ العقد'; }
+      alert('⛔ لم يتم التجديد ولم يُحفظ أي شيء. تحقق من الاتصال بالإنترنت ثم اضغط «حفظ العقد» مرة أخرى.');
+      return;
+    }
+    // نجح على السحابة: حدّث نسخة الجهاز
+    if (!history[aptId]) history[aptId] = [];
+    history[aptId].push(rnHist);
+    leases[aptId] = rnLease;
+    localStorage.setItem("kayan_leases", JSON.stringify(leases));
+    localStorage.setItem("kayan_history", JSON.stringify(history));
     render(); closeModal();
     logActivity('تجديد عقد', 'شقة ' + aptId + ' — ' + form.tenantName);
     printContract(aptId);
-  } catch (e) {
-    console.error('renew save error:', e);
-    if (renewBtn) { renewBtn.disabled = false; renewBtn.textContent = 'حفظ العقد'; }
-    alert('⚠️ تعذّر حفظ التجديد على السحابة (مشكلة اتصال). البيانات محفوظة محلياً فقط حالياً — لا تقفل الشاشة، واضغط الزر مرة ثانية بعد التأكد من الإنترنت.');
   }
 }
 
