@@ -4086,22 +4086,21 @@ async function confirmTransfer(fromAptId) {
   var confirmBtn = document.getElementById('tr_confirm_btn');
   if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = '⏳ جارِ الحفظ على السحابة...'; }
 
+  var vNow = new Date();
+  var trNum = function(v) { return v != null && v !== '' ? parseFloat(v) : null; };
   // إغلاق الشقة الحالية في السجل التاريخي (نفس منطق الإخلاء تماماً)
-  if (!history[fromAptId]) history[fromAptId] = [];
-  history[fromAptId].push({ ...old,
+  var trHist = { ...old,
     price: finalPrice,
-    endedAt: new Date().toISOString(), reason: 'نقل لشقة أخرى',
+    endedAt: vNow.toISOString(), reason: 'نقل لشقة أخرى',
     elecMeterOut: elecOut,
     waterMeterOut: waterOut,
     elecPrice: trPrices.elec, waterPrice: trPrices.water,
     elecAmount: trPrices.elecAmt, waterAmount: trPrices.waterAmt,
     recordId: generateRecordId(fromAptId, old.startDate, old.endDate)
-  });
-  delete leases[fromAptId];
-
-  // فتح عقد جديد لنفس النزيل في الشقة الجديدة (نفس بياناته الشخصية + قراءة عداد دخول جديدة)
-  var contractNum = getNextContractNum();
-  leases[toAptId] = {
+  };
+  // عقد جديد لنفس النزيل في الشقة الجديدة (بياناته + تقييمه + قراءة دخول جديدة + رقم عقد جديد)
+  var contractNum = peekContractNum(); // لا يُستهلك الرقم إلا بعد نجاح الحفظ
+  var trLease = {
     aptId: toAptId,
     tenantName: old.tenantName,
     tenantId: old.tenantId,
@@ -4116,27 +4115,67 @@ async function confirmTransfer(fromAptId) {
     price: newPrice,
     notes: newNotes,
     contractNum: contractNum,
-    rentedAt: new Date().toISOString(),
+    rentedAt: vNow.toISOString(),
     elecMeterIn: elecIn,
-    waterMeterIn: waterIn
+    waterMeterIn: waterIn,
+    tenantRating: old.tenantRating,
+    ratingNote: old.ratingNote
   };
+  var rpcFrom = {
+    record_id: trHist.recordId, tenant_name: old.tenantName, tenant_id: old.tenantId || '',
+    tenant_id_type: old.tenantIdType || 'بطاقة شخصية', tenant_phone: old.tenantPhone || '',
+    nationality: old.nationality || '', companions: parseInt(old.companions) || 0,
+    deposit: parseFloat(old.deposit) || 300, start_date: old.startDate || null, end_date: old.endDate || null,
+    duration: String(old.months || '1'), price: parseFloat(finalPrice) || 0, reason: 'نقل لشقة أخرى', notes: old.notes || '',
+    contract_num: old.contractNum || null, elec_meter_in: old.elecMeterIn || null, water_meter_in: old.waterMeterIn || null,
+    elec_meter_out: elecOut || null, water_meter_out: waterOut || null,
+    tenant_rating: old.tenantRating || 'ok', rating_note: old.ratingNote || '',
+    ended_at: trHist.endedAt, is_renewal: !!old.isRenewal,
+    elec_price: trNum(trPrices.elec), water_price: trNum(trPrices.water),
+    elec_amount: trNum(trPrices.elecAmt), water_amount: trNum(trPrices.waterAmt)
+  };
+  var rpcTo = {
+    tenant_name: old.tenantName, tenant_id: old.tenantId || '', tenant_id_type: old.tenantIdType || 'بطاقة شخصية',
+    tenant_phone: old.tenantPhone || '', nationality: old.nationality || '',
+    companions: parseInt(old.companions) || 0, deposit: parseFloat(newDeposit) || 300,
+    start_date: newStart || null, end_date: newEnd || null, duration: String(newMonths || '1'),
+    price: parseFloat(newPrice) || 0, notes: newNotes || '', contract_num: contractNum,
+    rented_at: trLease.rentedAt, elec_meter_in: elecIn || null, water_meter_in: waterIn || null,
+    tenant_rating: old.tenantRating || 'ok', rating_note: old.ratingNote || ''
+  };
+  var rpcMeter = (elecOut || waterOut) ? {
+    year: vNow.getFullYear(), month: vNow.getMonth() + 1,
+    elec: trNum(elecOut), water: trNum(waterOut), recorded_at: vNow.toISOString()
+  } : null;
 
   try {
+    // لا نبدأ والطابور فيه تعديلات قديمة
     await saveDataSync();
-    await deleteFromSupabase('leases', 'apt_id', fromAptId);
-    var vNow = new Date();
-    if (elecOut || waterOut) {
-      await saveMeterReading(fromAptId, vNow.getFullYear(), vNow.getMonth()+1, elecOut, waterOut);
-    }
-    logActivity('نقل نزيل لشقة أخرى', (old.tenantName||'') + ' — من شقة ' + fromApt.number + ' إلى شقة ' + toApt.number + (priceNote ? ' (تصحيح سعر تلقائي)' : ''));
-    render();
-    closeModal();
-    printContract(toAptId, true);
+    await kayanFlush();
+    await supaRequest('rpc/transfer_lease', { method: 'POST',
+      body: { p_from_apt: String(fromAptId), p_to_apt: String(toAptId), p_hist: rpcFrom, p_lease: rpcTo, p_meter: rpcMeter } });
   } catch (e) {
     console.error('transfer save error:', e);
     if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = '🔄 تأكيد النقل'; }
-    alert('⚠️ تعذّر حفظ عملية النقل على السحابة (مشكلة اتصال). البيانات محفوظة محلياً على هذا الجهاز فقط حالياً — لا تقفل الشاشة أو تبدّل تطبيق، وحاول مرة أخرى من زر "نقل لشقة أخرى" بعد التأكد من الإنترنت (سيظهر النزيل قد خرج من الشقة الأولى بالفعل — تأكد قبل التكرار).');
+    alert('⛔ لم يتم النقل ولم يُحفظ أي شيء. تحقق من الاتصال بالإنترنت ثم اضغط «تأكيد النقل» مرة أخرى. وإن تكرر الفشل فقد تكون الشقة الجديدة مشغولة على جهاز آخر.');
+    return;
   }
+  // نجح على السحابة: حدّث نسخة الجهاز
+  getNextContractNum();
+  if (!history[fromAptId]) history[fromAptId] = [];
+  history[fromAptId].push(trHist);
+  delete leases[fromAptId];
+  leases[toAptId] = trLease;
+  localStorage.setItem("kayan_leases", JSON.stringify(leases));
+  localStorage.setItem("kayan_history", JSON.stringify(history));
+  if (elecOut || waterOut) {
+    meterReadings[meterKey(fromAptId, vNow.getFullYear(), vNow.getMonth()+1)] = { elec: elecOut, water: waterOut, recordedAt: vNow.toISOString() };
+    localStorage.setItem('kayan_meters', JSON.stringify(meterReadings));
+  }
+  logActivity('نقل نزيل لشقة أخرى', (old.tenantName||'') + ' — من شقة ' + fromApt.number + ' إلى شقة ' + toApt.number + (priceNote ? ' (تصحيح سعر تلقائي)' : ''));
+  render();
+  closeModal();
+  printContract(toAptId, true);
 }
 
 // ── تصدير واستيراد ──
