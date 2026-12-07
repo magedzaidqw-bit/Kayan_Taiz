@@ -187,3 +187,5 @@ create policy owner_all_month_closures on public.month_closures for all to authe
 create policy owner_all_payments on public.payments for all to public
   using (exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner'));
 create policy profiles_read on public.profiles for select to public using (auth.uid() = id);
+
+-- بعد هذا الملف: طبّق ملفات supabase/migrations/ بالترتيب (الدوال vacate_lease وrenew_lease وtransfer_lease، ثم قيود الحماية).
