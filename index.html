@@ -1191,6 +1191,13 @@ async function changePassword() {
   }
 }
 
+// رسالة صادقة عند تعذر الرفع: التعديل ينتظر في طابور الجهاز، أم لم يُحفظ في السحابة أصلاً
+function kayanSaveFailMsg() {
+  return kayanQueue().length
+    ? 'التعديل محفوظ في هذا الجهاز فقط ولم يُرفع للسحابة بعد — يُرفع عند عودة الإنترنت أو بالضغط على «إعادة المحاولة»'
+    : 'تعذر الحفظ في السحابة — تحقق من الإنترنت ثم أعد المحاولة';
+}
+
 var _kayanSaveTimer = null;
 var _kayanSaveInFlight = false;
 function saveData() {
@@ -1204,17 +1211,18 @@ function saveData() {
 // نسخة "منتظرة" من الحفظ — تُستخدم في العمليات الحرجة (إخلاء/تجديد/تأجير جديد)
 // عشان الشاشة ما تقفل أو تعطي انطباع النجاح إلا بعد ما يتأكد الحفظ فعلياً على السحابة.
 // هذا يمنع ضياع العملية لو المستخدم قفل الشاشة أو بدّل تطبيق بالجوال مباشرة بعد الضغط.
+// تعيد true إذا وصل الحفظ للسحابة، و false إذا بقي في الجهاز فقط (ينتظر الرفع).
 async function saveDataSync() {
   localStorage.setItem("kayan_leases", JSON.stringify(leases));
   localStorage.setItem("kayan_history", JSON.stringify(history));
   if (_kayanSaveTimer) { clearTimeout(_kayanSaveTimer); _kayanSaveTimer = null; }
-  await _doSaveData();
+  return await _doSaveData();
 }
 async function _doSaveData() {
   _kayanSaveTimer = null;
-  if (_kayanSaveInFlight) { _kayanSaveTimer = setTimeout(_doSaveData, 400); return; }
+  if (_kayanSaveInFlight) { _kayanSaveTimer = setTimeout(_doSaveData, 400); return false; }
   _kayanSaveInFlight = true;
-  try { await _saveDataNow(); } finally { _kayanSaveInFlight = false; }
+  try { return await _saveDataNow(); } finally { _kayanSaveInFlight = false; }
 }
 async function _saveDataNow() {
   const ind = document.getElementById("saveIndicator");
@@ -1292,11 +1300,13 @@ async function _saveDataNow() {
     ind.textContent = "☁️ محفوظ في السحابة";
     ind.style.color = "rgba(255,255,255,0.7)";
     setTimeout(function(){ ind.textContent = ""; }, 3000);
+    return true;
   } catch(err) {
-    console.error('Supabase save error:', err); showKayanError('تعذر حفظ البيانات في السحابة — تحقق من الإنترنت');
+    console.error('Supabase save error:', err); showKayanError(kayanSaveFailMsg());
     ind.textContent = "✓ محفوظ محلياً";
     ind.style.color = "rgba(255,255,255,0.5)";
     setTimeout(function(){ ind.textContent = ""; }, 2000);
+    return false;
   }
 }
 
@@ -1309,8 +1319,11 @@ function generateRecordId(aptId, startDate, endDate) {
 async function deleteFromSupabase(table, column, value) {
   try {
     await supaFetch(table + '?' + column + '=eq.' + encodeURIComponent(value), {method:'DELETE', prefer:'return=minimal'});
+    return true;
   } catch (e) {
-    console.error('delete error:', table, column, value, e); showKayanError('تعذر حذف السجل من السحابة');
+    console.error('delete error:', table, column, value, e);
+    showKayanError(kayanQueue().length ? 'الحذف تم في هذا الجهاز فقط ولم يصل للسحابة بعد — يُرفع عند عودة الإنترنت أو بالضغط على «إعادة المحاولة»' : 'تعذر حذف السجل من السحابة');
+    return false;
   }
 }
 
@@ -2416,7 +2429,7 @@ async function cleanupPaymentsForLease(aptId, leaseStart) {
   try {
     await supaFetch('payments?apt_id=eq.' + aptId + '&lease_start=eq.' + encodeURIComponent(leaseStart), { method: 'DELETE' });
   } catch (e) {
-    console.error('cleanup payments error:', e);
+    console.error('cleanup payments error:', e); showKayanError(kayanSaveFailMsg());
   }
 }
 
@@ -2491,7 +2504,7 @@ async function deleteOrphanPaymentByKey(key) {
     filter += p.leaseStart ? ('&lease_start=eq.' + encodeURIComponent(p.leaseStart)) : ('&lease_start=eq.');
     await supaFetch('payments?' + filter, { method: 'DELETE' });
   } catch (e) {
-    console.error('delete orphan payment error:', e);
+    console.error('delete orphan payment error:', e); showKayanError(kayanSaveFailMsg());
   }
 }
 
@@ -3492,12 +3505,13 @@ async function undoVacate(aptId, startDate) {
 
   leases[aptId] = restored;
   history[aptId] = (history[aptId] || []).filter(function(h){ return h.recordId !== rec.recordId; });
-  saveData();
-  try { await deleteFromSupabase('history', 'record_id', rec.recordId); } catch(e) { console.error(e); }
+  var undoSaved = await saveDataSync();
+  var undoDeleted = await deleteFromSupabase('history', 'record_id', rec.recordId);
   logActivity('تراجع عن إخلاء', 'شقة ' + aptId + ' — ' + rec.tenantName);
   render();
   closeModal();
-  showKayanError('✅ تم التراجع — "' + escHtml(rec.tenantName) + '" صار نزيل نشط بشقة ' + aptId + ' من جديد.');
+  if (undoSaved === false || undoDeleted === false) showKayanError('التراجع عن إخلاء "' + escHtml(rec.tenantName) + '" محفوظ في هذا الجهاز فقط ولم يُرفع للسحابة بعد — يُرفع عند عودة الإنترنت أو بالضغط على «إعادة المحاولة»');
+  else showKayanError('✅ تم التراجع — "' + escHtml(rec.tenantName) + '" صار نزيل نشط بشقة ' + aptId + ' من جديد.');
 }
 
 function printHistoryContract(aptId, startDate) {
@@ -3793,10 +3807,11 @@ async function saveNewTenant() {
   var ntBtn = document.querySelector('.btn-save');
   if (ntBtn) { ntBtn.disabled = true; ntBtn.textContent = '⏳ جارِ الحفظ على السحابة...'; }
   try {
-    await saveDataSync();
+    var ntSaved = await saveDataSync();
     render();
     closeModal();
     logActivity('تأجير جديد', 'شقة ' + aptId + ' — ' + form.tenantName + ' (عقد#' + form.contractNum + ')');
+    if (ntSaved === false) alert('⚠️ العقد الجديد محفوظ في هذا الجهاز فقط ولم يُرفع للسحابة بعد (مشكلة اتصال).\nلا تُدخله مرة ثانية ولا تمسح بيانات المتصفح. يُرفع عند عودة الإنترنت أو بالضغط على «إعادة المحاولة» في الشريط الأحمر أسفل الشاشة.');
     printContract(aptId, true);
   } catch (e) {
     console.error('new tenant save error:', e);
@@ -4794,6 +4809,7 @@ async function closeAndArchivePeriod() {
   };
   periodClosures.push(record);
   localStorage.setItem('kayan_closures', JSON.stringify(periodClosures));
+  var closureUploaded = true;
   try {
     await supaFetch('month_closures?on_conflict=id', {
       method: 'POST',
@@ -4806,7 +4822,7 @@ async function closeAndArchivePeriod() {
       prefer: 'resolution=merge-duplicates,return=minimal'
     });
   } catch (e) {
-    console.error('closure save error:', e);
+    console.error('closure save error:', e); closureUploaded = false;
     showKayanError('تم الحفظ محلياً، لكن تعذر رفع الأرشفة للسحابة — تحقق من وجود جدول month_closures');
   }
 
@@ -4817,7 +4833,7 @@ async function closeAndArchivePeriod() {
   if (toEl) toEl.value = localYMD(new Date());
   if (document.getElementById('closureExRate')) document.getElementById('closureExRate').value = '';
 
-  alert('✅ تم إغلاق وترحيل الفترة بنجاح. بدأنا فترة جديدة من ' + nextStart.toLocaleDateString('ar-EG'));
+  alert((closureUploaded ? '✅ تم إغلاق وترحيل الفترة بنجاح.' : '⚠️ أُغلقت الفترة في هذا الجهاز فقط ولم تُرفع للسحابة بعد — تُرفع عند عودة الإنترنت أو بالضغط على «إعادة المحاولة».') + ' بدأنا فترة جديدة من ' + nextStart.toLocaleDateString('ar-EG'));
   renderCustomReport();
   renderClosureHistory();
 }
@@ -4902,6 +4918,7 @@ async function closeAndArchiveMonth() {
   };
   periodClosures.push(record);
   localStorage.setItem('kayan_closures', JSON.stringify(periodClosures));
+  var closureUploaded = true;
   try {
     await supaFetch('month_closures?on_conflict=id', {
       method: 'POST',
@@ -4914,7 +4931,7 @@ async function closeAndArchiveMonth() {
       prefer: 'resolution=merge-duplicates,return=minimal'
     });
   } catch (e) {
-    console.error('month closure save error:', e);
+    console.error('month closure save error:', e); closureUploaded = false;
     showKayanError('تم الحفظ محلياً، لكن تعذر رفع الأرشفة للسحابة');
   }
 
@@ -4924,7 +4941,7 @@ async function closeAndArchiveMonth() {
   if (document.getElementById('reportYear'))  document.getElementById('reportYear').value  = ny;
   if (document.getElementById('monExRate')) document.getElementById('monExRate').value = '';
 
-  alert('✅ تم إغلاق وترحيل الشهر بنجاح. انتقلنا لشهر ' + MONTHS_AR[nm-1] + ' ' + ny);
+  alert((closureUploaded ? '✅ تم إغلاق وترحيل الشهر بنجاح.' : '⚠️ أُغلق الشهر في هذا الجهاز فقط ولم يُرفع للسحابة بعد — يُرفع عند عودة الإنترنت أو بالضغط على «إعادة المحاولة».') + ' انتقلنا لشهر ' + MONTHS_AR[nm-1] + ' ' + ny);
   renderReport();
   renderClosureHistory();
 }
