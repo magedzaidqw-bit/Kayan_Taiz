@@ -4245,24 +4245,126 @@ async function exportData() {
   return true;
 }
 
+// ── استعادة النسخة الاحتياطية: كل الجداول التي يكتبها التصدير ──
+// إضافة وتحديث فقط (upsert) بنفس مفاتيح الحفظ المعتادة، ولا يُحذف من السحابة ما ليس في الملف
+const KAYAN_RESTORE_KEYS = {
+  leases: 'apt_id', history: 'record_id', payments: 'apt_id,year,month,lease_start',
+  expenses: 'id', extra_income: 'id', meter_readings: 'apt_id,year,month',
+  month_closures: 'id', activity_log: 'id'
+};
+const KAYAN_TABLE_LABELS = {
+  leases: 'العقود', history: 'السجل', payments: 'المدفوعات', expenses: 'المصروفات',
+  extra_income: 'الدخل الإضافي', meter_readings: 'العدادات', month_closures: 'الإقفالات', activity_log: 'سجل النشاط'
+};
+
+// فحص الملف قبل أي كتابة. الجدول الغائب عن الملف يُترك كما هو، والجدول التالف يرفض الملف كله
+function checkBackupFile(data) {
+  var isObj = function(x) { return !!x && typeof x === 'object' && !Array.isArray(x); };
+  if (!isObj(data)) return { ok: false };
+  if (data.tables === undefined) {
+    // ملف قديم (قبل النسخة الكاملة): عقود وسجل فقط بصيغة التطبيق
+    if (!isObj(data.leases) || !isObj(data.history)) return { ok: false };
+    if (!Object.values(data.leases).every(isObj)) return { ok: false };
+    if (!Object.values(data.history).every(function(list) { return Array.isArray(list) && list.every(isObj); })) return { ok: false };
+    var histCount = 0;
+    Object.values(data.history).forEach(function(list) { histCount += list.length; });
+    return { ok: true, legacy: true, names: ['leases', 'history'], counts: { leases: Object.keys(data.leases).length, history: histCount } };
+  }
+  if (!isObj(data.tables)) return { ok: false };
+  var names = KAYAN_BACKUP_TABLES.filter(function(n) { return data.tables[n] !== undefined; });
+  if (!names.length) return { ok: false };
+  var counts = {};
+  for (const name of names) {
+    var rows = data.tables[name], keys = KAYAN_RESTORE_KEYS[name].split(',');
+    if (!Array.isArray(rows)) return { ok: false };
+    if (!rows.every(function(r) { return isObj(r) && keys.every(function(k) { return r[k] !== undefined; }); })) return { ok: false };
+    counts[name] = rows.length;
+  }
+  return { ok: true, legacy: false, names: names, counts: counts };
+}
+
+function backupCountsText(names, counts) {
+  return names.map(function(n) { return KAYAN_TABLE_LABELS[n] + ' ' + counts[n]; }).join('، ');
+}
+
+// يكتب الجداول بالترتيب مباشرة إلى السحابة (بلا طابور)، ويتوقف عند أول جدول يفشل
+async function restoreBackupTables(tables, names) {
+  var res = { done: [], failed: null, skipped: [], error: '' };
+  for (var t = 0; t < names.length; t++) {
+    var name = names[t], key = KAYAN_RESTORE_KEYS[name];
+    // المعرّف الآلي (uuid) لا يُرسل إلا حيث هو مفتاح الحفظ، حتى لا يتعارض مع صف قائم
+    var rows = key === 'id' ? tables[name] : tables[name].map(function(r) { var c = Object.assign({}, r); delete c.id; return c; });
+    try {
+      for (var i = 0; i < rows.length; i += 500) {
+        await supaRequest(name + '?on_conflict=' + key, { method: 'POST', body: rows.slice(i, i + 500), prefer: 'resolution=merge-duplicates,return=minimal' });
+      }
+      res.done.push(name);
+    } catch (e) {
+      console.error('restore error:', name, e);
+      res.failed = name;
+      res.error = String((e && e.message) || e).slice(0, 200);
+      res.skipped = names.slice(t + 1);
+      break;
+    }
+  }
+  return res;
+}
+
+async function restoreBackup(data) {
+  var chk = checkBackupFile(data);
+  if (!chk.ok) { alert("الملف غير صحيح أو تالف"); return false; }
+  if (!isOwner()) { alert('استعادة النسخة الاحتياطية متاحة للمالك فقط.'); return false; }
+  var when = data.exportedAt ? ('\nتاريخ النسخة: ' + String(data.exportedAt).slice(0, 10)) : '';
+  if (chk.legacy) {
+    if (!confirm('هذا ملف قديم يحوي العقود وسجل المستأجرين فقط:\n' + backupCountsText(chk.names, chk.counts) + when
+      + '\n\nالاستيراد يستبدل الموجود منها. بقية البيانات لا تتغير. هل أنت متأكد؟')) return false;
+    leases  = data.leases;
+    history = data.history;
+    await saveDataSync();
+    render();
+    if (kayanQueue().length) { alert('⚠️ العقود والسجل محفوظة في هذا الجهاز فقط ولم تُرفع للسحابة بعد.\nتأكد من الإنترنت ثم اضغط «إعادة المحاولة» في الشريط الأحمر أسفل الشاشة.'); return false; }
+    alert("✅ تم استيراد العقود والسجل.");
+    return true;
+  }
+  if (!confirm('سيُستعاد من الملف:\n' + backupCountsText(chk.names, chk.counts) + when
+    + '\n\nالاستعادة تضيف الناقص وتُرجع الموجود إلى ما كان عليه في النسخة، ولا تحذف ما أُضيف بعدها.'
+    + '\nتنبيه: عقد أُخلي بعد تاريخ النسخة سيعود عقداً نشطاً.\n\nهل أنت متأكد؟')) return false;
+  try {
+    // لا نبدأ وفي الجهاز تعديلات لم تُرفع: قد تُكتب بعد الاستعادة فتفسدها
+    if (_kayanSaveTimer) { clearTimeout(_kayanSaveTimer); _kayanSaveTimer = null; await _saveDataNow(); }
+    await kayanFlush();
+  } catch (e) {
+    console.error('restore flush error:', e);
+    alert('⚠️ لم تبدأ الاستعادة ولم يتغير شيء.\nفي هذا الجهاز تعديلات لم تُرفع للسحابة بعد. تأكد من الإنترنت ثم أعد المحاولة.');
+    return false;
+  }
+  var res = await restoreBackupTables(data.tables, chk.names);
+  // بيانات الشاشة والجهاز تُقرأ من السحابة بعد الكتابة، سواء اكتملت الاستعادة أو توقفت
+  if (res.done.length) await loadFromCloud();
+  if (res.failed) {
+    alert('⛔ لم تكتمل الاستعادة.'
+      + '\nاستُعيد: ' + (res.done.length ? backupCountsText(res.done, chk.counts) : 'لا شيء')
+      + '\nفشل: ' + KAYAN_TABLE_LABELS[res.failed]
+      + (res.skipped.length ? '\nلم يُحاوَل: ' + res.skipped.map(function(n) { return KAYAN_TABLE_LABELS[n]; }).join('، ') : '')
+      + '\nالخطأ: ' + res.error
+      + '\n\nتأكد من الإنترنت ومن أنك داخل بحساب المالك، ثم أعد الاستعادة بنفس الملف (الإعادة آمنة).');
+    return false;
+  }
+  alert('✅ تمت الاستعادة كاملة:\n' + backupCountsText(res.done, chk.counts));
+  return true;
+}
+
 function importData(event) {
   const file = event.target.files[0];
   if (!file) return;
   const reader = new FileReader();
   reader.onload = function(e) {
-    try {
-      const data = JSON.parse(e.target.result);
-      if (!data.leases || !data.history) { alert("الملف غير صحيح أو تالف"); return; }
-      if (!isOwner()) { alert('استعادة النسخة الاحتياطية متاحة للمالك فقط.'); return; }
-      if (!confirm("الاستيراد يستعيد العقود وسجل المستأجرين فقط، ويستبدل الموجود منها. بقية البيانات لا تتغير. هل أنت متأكد؟")) return;
-      leases  = data.leases;
-      history = data.history;
-      saveData();
-      render();
-      alert("✅ تم استيراد العقود والسجل.");
-    } catch(err) {
-      alert("حدث خطأ أثناء قراءة الملف");
-    }
+    var data;
+    try { data = JSON.parse(e.target.result); } catch(err) { alert("حدث خطأ أثناء قراءة الملف"); return; }
+    restoreBackup(data).catch(function(err) {
+      console.error('restore error:', err);
+      alert('⚠️ توقفت الاستعادة بخطأ غير متوقع: ' + String((err && err.message) || err).slice(0, 200));
+    });
   };
   reader.readAsText(file);
   event.target.value = "";
