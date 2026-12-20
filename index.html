@@ -15,7 +15,7 @@ window.sentryOnLoad = function () {
 <script src="https://js-de.sentry-cdn.com/2d9adf5132ee7ce1a493caf705a94827.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>كيان للشقق المفروشة</title>
 <meta name="application-name" content="كيان للشقق المفروشة">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -178,6 +178,7 @@ window.sentryOnLoad = function () {
   @media(max-width:600px){
     .form-grid{grid-template-columns:1fr;}
     .main{padding:14px;}
+    input,select,textarea{font-size:16px !important;}
     .header{padding:0 14px;}
     .header-top{flex-wrap:wrap;gap:10px;}
     .tabs{overflow-x:auto;flex-wrap:nowrap;-webkit-overflow-scrolling:touch;}
@@ -239,11 +240,11 @@ window.sentryOnLoad = function () {
     <div class="login-sub">تعز - وادي الدحي</div>
     <div class="login-field">
       <label>البريد الإلكتروني</label>
-      <input type="email" id="loginUser" placeholder="example@email.com" autocomplete="username">
+      <input type="email" id="loginUser" placeholder="أدخل بريدك الإلكتروني" autocomplete="username">
     </div>
     <div class="login-field">
       <label>كلمة المرور</label>
-      <input type="password" id="loginPass" placeholder="Password" autocomplete="current-password"
+      <input type="password" id="loginPass" placeholder="أدخل كلمة المرور" autocomplete="current-password"
         onkeydown="if(event.key==='Enter') doLogin()">
     </div>
     <button class="login-btn" onclick="doLogin()">دخول</button>
@@ -2020,9 +2021,9 @@ function renderStats() {
     return !(st && st.paid);
   });
   var statCards = [
-    { icon:"🏢", val: APARTMENTS.length, label:"إجمالي الشقق",    color:"#2C5F8A" },
-    { icon:"👤", val: occupied.length,   label:"مؤجرة",           color:"#2D8A5E" },
-    { icon:"🔑", val: vacant.length,     label:"شاغرة",           color:"#6B7A8D" },
+    { icon:"🏢", val: APARTMENTS.length, label:"إجمالي الشقق",    color:"#7FB3D9" },
+    { icon:"👤", val: occupied.length,   label:"مؤجرة",           color:"#5FD39A" },
+    { icon:"🔑", val: vacant.length,     label:"شاغرة",           color:"#8FA3B1" },
     { icon:"⏰", val: expiring.length,   label:"تنتهي قريباً",    color:"#E8A020" },
   ];
   if (needsFollowupList.length > 0) {
@@ -2276,9 +2277,9 @@ function buildAptCard(apt) {
 
   const actions = !l
     ? `${vacantDaysHtml}`
-    : `<button class="btn btn-renew" onclick="openRenewModal(${apt.id})">تجديد</button>
-       <button class="btn btn-vacate" onclick="vacate(${apt.id})">إخلاء</button>
-       <button class="btn btn-history" style="background:rgba(44,95,138,0.12);color:#7FB3D9;border-color:rgba(44,95,138,0.35)" onclick="openTransferModal(${apt.id})">🔄 نقل لشقة أخرى</button>`;
+    : `<button class="btn btn-renew" onclick="openRenewModal(${apt.id})">تجديد</button>`;
+  const vacateBtn = l ? `<button class="btn btn-vacate" style="flex:0 0 auto;padding:9px 13px" onclick="vacate(${apt.id})">إخلاء</button>` : '';
+  const transferBtn = l ? `<button class="btn btn-history" style="background:rgba(44,95,138,0.12);color:#7FB3D9;border-color:rgba(44,95,138,0.35)" onclick="openTransferModal(${apt.id})">🔄 نقل لشقة أخرى</button>` : '';
   const printBtn = l ? `<button class="btn btn-history" style="background:rgba(61,170,112,0.12);color:#7ECFA0;border-color:rgba(61,170,112,0.3)" onclick="printAndSendContract(${apt.id})">🖨 عقد</button>` : '';
   const editBtn  = l ? `<button class="btn btn-history" style="background:rgba(201,168,76,0.12);color:var(--gold2);border-color:rgba(201,168,76,0.35);" onclick="openEditModal(${apt.id})">✏️ تعديل</button>` : '';
 
@@ -2315,12 +2316,22 @@ function buildAptCard(apt) {
     <div class="apt-actions">
       ${actions}
       ${editBtn}
+      <button class="btn btn-history" onclick="openAptHistory(${apt.id})">السجل</button>
+      <button class="btn btn-history" onclick="toggleAptMore(${apt.id})" aria-label="المزيد">⋯</button>
+    </div>
+    <div class="apt-actions apt-more" id="aptMore${apt.id}" style="display:none;border-top:1px solid rgba(255,255,255,0.07);padding-top:10px;margin-top:8px;">
       ${meterHtml}
       ${handoverHtml}
       ${printBtn}
-      <button class="btn btn-history" onclick="openAptHistory(${apt.id})">السجل</button>
+      ${transferBtn}
+      ${vacateBtn}
     </div>`}
   </div>`;
+}
+
+function toggleAptMore(id) {
+  const el = document.getElementById('aptMore' + id);
+  if (el) el.style.display = el.style.display === 'none' ? 'flex' : 'none';
 }
 
 function renderHistory() {
