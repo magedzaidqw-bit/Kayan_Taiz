@@ -18,6 +18,7 @@ const code = [
   cut('function parsePaymentKey', 'function findOrphanPayments'),
   cut('async function deleteOrphanPaymentByKey', '// ── البحث في السجل'),
   cut('function localYMD', '\n}\n') + '\n}\n',
+  cut('function depositOf', '\n}\n') + '\n}\n',
   cut('function findHistoryLease', 'function printHistoryContract'),          // التراجع عن الإخلاء
   cut('async function saveNewTenant', '// ── نقل نزيل'),                      // التأجير الجديد
   cut('async function closeAndArchivePeriod', 'function renderClosureHistory') // إقفال الفترة والشهر
@@ -46,7 +47,7 @@ function makeEnv(opt) {
   };
   const factory = new Function('supaRequest', 'localStorage', 'document', 'showKayanError', 'alert', 'confirm', 'kayanShowPending', 'setTimeout', 'clearTimeout',
     'logActivity', 'render', 'closeModal', 'printContract', 'escHtml', 'getLatestMeterReading', 'isContractNumUsed', 'peekContractNum', 'buildPhoneNumber',
-    'computeCustomReportData', 'isOwner', 'renderCustomReport', 'renderReport', 'renderClosureHistory', 'console',
+    'computeCustomReportData', 'computeMonthFinance', 'isOwner', 'renderCustomReport', 'renderReport', 'renderClosureHistory', 'console',
     'var APARTMENTS = [{id:5,number:5},{id:6,number:6}]; var MONTHS_AR = ["1","2","3","4","5","6","7","8","9","10","11","12"];\n'
     + 'var leases = {}, history = {}, payments = {}, expenseEntries = [], incomeEntries = [], periodClosures = [];\n' + code
     + '\nreturn { saveDataSync, _doSaveData, deleteFromSupabase, cleanupPaymentsForLease, deleteOrphanPaymentByKey, undoVacate, saveNewTenant,'
@@ -64,6 +65,7 @@ function makeEnv(opt) {
     function escHtml(s) { return s; }, function getLatestMeterReading() { return null; }, function isContractNumUsed() { return false; },
     function peekContractNum() { return 150; }, function buildPhoneNumber() { return '967700000000'; },
     function computeCustomReportData() { return { fromVal: '2026-11-01', toVal: '2026-11-30', totalRent: 1000, totalIncSAR: 0, totalIncYER: 0, totalExpSAR: 100, totalExpYER: 0, netSAR: 900 }; },
+    function computeMonthFinance() { return { totalRent: 1000, totalIncSAR: 0, totalIncYER: 0, totalExpSAR: 100, totalExpYER: 0 }; },
     function isOwner() { return true; }, function renderCustomReport() {}, function renderReport() {}, function renderClosureHistory() {},
     { error: function() {}, log: function() {} }
   );

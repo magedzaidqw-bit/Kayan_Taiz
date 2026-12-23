@@ -536,10 +536,10 @@ window.sentryOnLoad = function () {
       </div>
       </div>
 
-      <!-- ══ تقرير الفترة المخصصة (جديد) — أساس نقدي: حسب تاريخ الاستلام الفعلي ══ -->
+      <!-- ══ تقرير الفترة المخصصة — نفس تعريف التقرير الشهري: حسب تاريخ بداية العقد ══ -->
       <div id="customReportBlock">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
-          <div class="history-title" style="margin-bottom:0">🗓️ تقرير فترة مخصصة (حسب تاريخ الاستلام الفعلي)</div>
+          <div class="history-title" style="margin-bottom:0">🗓️ تقرير فترة مخصصة (حسب تاريخ بداية العقد)</div>
           <button id="ownerCleanupBtn" onclick="scanOrphanPayments()" style="display:none;padding:7px 14px;border-radius:8px;border:1px solid rgba(232,160,32,0.4);background:rgba(232,160,32,0.1);color:#E8C96A;cursor:pointer;font-family:inherit;font-size:12px;font-weight:800;white-space:nowrap;">🧹 فحص سجلات سداد يتيمة</button>
         </div>
         <div id="orphanPaymentsBox" style="display:none;background:rgba(232,160,32,0.08);border:1px solid rgba(232,160,32,0.3);border-radius:12px;padding:16px;margin-bottom:16px;"></div>
@@ -556,7 +556,7 @@ window.sentryOnLoad = function () {
         </div>
 
         <div style="background:rgba(61,170,112,0.08);border:1px solid rgba(61,170,112,0.25);border-radius:12px;padding:18px;margin-bottom:14px;">
-          <div style="font-weight:800;color:#7ECFA0;font-size:14px;margin-bottom:12px;">🏠 الإيجارات المُحصَّلة فعلياً خلال الفترة</div>
+          <div style="font-weight:800;color:#7ECFA0;font-size:14px;margin-bottom:12px;">🏠 إيجارات العقود التي بدأت خلال الفترة</div>
           <div id="customRentList" style="font-size:13px;"></div>
           <div style="border-top:1px solid rgba(61,170,112,0.25);margin-top:10px;padding-top:10px;font-weight:800;color:#7ECFA0;font-size:15px;" id="customRentTotal"></div>
         </div>
@@ -1239,7 +1239,7 @@ async function _saveDataNow() {
       tenant_phone: l.tenantPhone || '',
       nationality: l.nationality || '',
       companions: parseInt(l.companions) || 0,
-      deposit: parseFloat(l.deposit) || 300,
+      deposit: depositOf(l.deposit),
       start_date: l.startDate || null,
       end_date: l.endDate || null,
       duration: String(l.months || '1'),
@@ -1270,7 +1270,7 @@ async function _saveDataNow() {
           tenant_phone: h.tenantPhone || '',
           nationality: h.nationality || '',
           companions: parseInt(h.companions) || 0,
-          deposit: parseFloat(h.deposit) || 300,
+          deposit: depositOf(h.deposit),
           start_date: h.startDate || null,
           end_date: h.endDate || null,
           duration: String(h.months || '1'),
@@ -2012,8 +2012,8 @@ function renderStats() {
   const occupied = APARTMENTS.filter(a => leases[a.id]);
   const vacant   = APARTMENTS.filter(a => !leases[a.id]);
   const expiring = occupied.filter(a => isExpiringSoon(leases[a.id]?.endDate));
-  const revenue  = occupied.reduce((s, a) => s + Number(leases[a.id]?.price || 0), 0);
   const now2 = new Date();
+  const revenue  = calcMonthRentTotal(now2.getFullYear(), now2.getMonth()+1);
   const needsFollowupList = occupied.filter(function(a) {
     var l = leases[a.id];
     if (!l || !l.isRenewal) return false;
@@ -2030,7 +2030,7 @@ function renderStats() {
     statCards.push({ icon:"⚠️", val: needsFollowupList.length, label:"مجدِّدون يحتاجون متابعة", color:"#E05252" });
   }
   if (isOwner()) {
-    statCards.push({ icon:"💰", val: revenue.toLocaleString()+" ﷼", label:"الإيراد الشهري", color:"#E8C96A" });
+    statCards.push({ icon:"💰", val: revenue.toLocaleString()+" ﷼", label:"إيجارات " + MONTHS_AR[now2.getMonth()], color:"#E8C96A" });
   }
   document.getElementById("statsContainer").innerHTML = statCards.map(s => `<div class="stat-card">
     <div class="stat-icon">${s.icon}</div>
@@ -2117,35 +2117,25 @@ function renderDashboardCharts() {
   // ملخص الشهر الحالي
   var now = new Date(); var y = now.getFullYear(), m = now.getMonth()+1;
   var occ = APARTMENTS.filter(a => leases[a.id]);
-  var totalRent = occ.reduce((s,a) => s + Number(leases[a.id]?.price||0), 0);
-  var paidList = occ.filter(a => { var st=getPaymentStatus(a.id,y,m,leases[a.id].startDate); return st&&st.paid; });
-  var unpaidList = occ.filter(a => { var st=getPaymentStatus(a.id,y,m,leases[a.id].startDate); return !(st&&st.paid); });
-  var paidRent = paidList.reduce((s,a) => s + Number(leases[a.id]?.price||0), 0);
-  var unpaidRent = unpaidList.reduce((s,a) => s + Number(leases[a.id]?.price||0), 0);
+  var fin = computeMonthFinance(y, m);
 
-  // مستحقات الكهرباء والماء
-  var elecTotal = 0, waterTotal = 0;
-  var elecRate = parseFloat(localStorage.getItem('kayan_elec_rate')||'0.5');
-  var waterRate = parseFloat(localStorage.getItem('kayan_water_rate')||'160');
-  var freeElec = parseFloat(localStorage.getItem('kayan_free_elec')||'10');
-  var freeWater = parseFloat(localStorage.getItem('kayan_free_water')||'2');
+  // استهلاك مسجّل بقراءة شهرية لعقد قائم ولم يُصفَّ بعد
+  var openUtil = 0, defP = getDefaultUtilPrices();
   occ.forEach(function(a) {
-    var mr = getMeterReading(a.id, y, m);
-    if (mr) {
-      var eUsed = Math.max(0, (mr.elec_reading||0) - freeElec);
-      var wUsed = Math.max(0, (mr.water_reading||0) - freeWater);
-      elecTotal += eUsed * elecRate;
-      waterTotal += wUsed * waterRate;
-    }
+    var r = getLeaseLatestReading(a.id), l = leases[a.id];
+    if (!r || !l.elecMeterIn || !l.waterMeterIn) return;
+    openUtil += Math.max(0, parseFloat(r.elec || 0) - parseFloat(l.elecMeterIn) - 10) * defP.elec
+              + Math.max(0, parseFloat(r.water || 0) - parseFloat(l.waterMeterIn) - 2) * defP.water;
   });
 
   var ms = document.getElementById('monthlySummary');
   if (ms) ms.innerHTML =
     '<div style="font-size:12px;color:#8FA3B1;margin-bottom:6px;">' + MONTHS_AR[m-1] + ' ' + y + '</div>'
-    + row_('إجمالي الإيجارات', totalRent.toLocaleString()+' ﷼', '#F0F4F8')
-    + row_('✅ مسدّد', paidRent.toLocaleString()+' ﷼', '#7ECFA0')
-    + row_('⏳ غير مسدّد', unpaidRent.toLocaleString()+' ﷼', unpaidRent>0?'#FF8A8A':'#7ECFA0')
-    + row_('⚡ كهرباء/ماء مستحق', (elecTotal+waterTotal).toLocaleString()+' ﷼س', '#E8C96A');
+    + row_('إيجارات العقود التي بدأت هذا الشهر', fin.totalRent.toLocaleString()+' ﷼', '#F0F4F8')
+    + row_('✅ مسدّد', fin.collected.toLocaleString()+' ﷼', '#7ECFA0')
+    + row_('⏳ غير مسدّد', fin.pending.toLocaleString()+' ﷼', fin.pending>0?'#FF8A8A':'#7ECFA0')
+    + row_('⚡ كهرباء وماء (تصفيات الشهر)', fin.utilItems.reduce(function(t,u){ return t+u.eb+u.wb; },0).toLocaleString()+' ﷼ي', '#E8C96A')
+    + (openUtil > 0 ? row_('⚡ استهلاك مقروء لم يُصفَّ', Math.round(openUtil).toLocaleString()+' ﷼ي', '#E8C96A') : '');
 
   // تنبيهات فورية
   var alerts = [];
@@ -2622,7 +2612,7 @@ function rentFormHtml(apt, defaults) {
       </div>
       <div class="form-field"><label>تاريخ الانتهاء</label><input id="f_end" value="${d.endDate}" readonly></div>
       <input type="hidden" id="f_base_price" value="${apt.price}">
-      <div class="form-field"><label>الإيجار الشهري (ريال) — محسوب تلقائياً</label><input id="f_price" type="number" value="${d.price}" readonly style="background:rgba(255,255,255,0.02);color:#8FA3B1;cursor:not-allowed;">
+      <div class="form-field"><label>إجمالي إيجار المدة (ريال) — محسوب تلقائياً</label><input id="f_price" type="number" value="${d.price}" readonly style="background:rgba(255,255,255,0.02);color:#8FA3B1;cursor:not-allowed;">
         <div id="f_price_note" style="font-size:11px;color:#E8C96A;margin-top:5px;line-height:1.6;"></div>
       </div>
       <div class="form-field"><label>خصم يدوي (ريال — اختياري)</label><input id="f_discount" type="number" min="0" value="0" oninput="calcRenewalPrice()"></div>
@@ -2636,6 +2626,24 @@ function rentFormHtml(apt, defaults) {
     </div>`;
 }
 
+// التأمين: الفارغ يأخذ الافتراضي 300، والصفر المكتوب يبقى صفراً
+function depositOf(v) {
+  var n = parseFloat(v);
+  return isNaN(n) ? 300 : n;
+}
+// الإيجار المستحق عن الأيام الفعلية من السعر المتفق عليه (لا من سعر القائمة)، ولا يزيد عن المتفق عليه أبداً
+function proratedRent(l, now) {
+  var agreed = Number(l.price) || 0;
+  var span = Math.round((new Date(l.endDate) - new Date(l.startDate)) / 86400000);
+  var planned = span >= 28 ? Math.round(span / 30) * 30 : span;
+  var used = Math.max(1, Math.round((now - new Date(l.startDate)) / 86400000));
+  if (!(planned > 0) || used >= planned || now >= new Date(l.endDate)) return { price: agreed, days: used };
+  return { price: Math.min(agreed, Math.round(agreed / planned * used)), days: used };
+}
+// سياسة الإخلاء المبكر: العقد الأول لا يُرد منه شيء، والعقد المجدَّد يُرد فرق أيامه الباقية
+function vacateRent(l, now) {
+  return l.isRenewal ? proratedRent(l, now) : { price: Number(l.price) || 0, days: proratedRent(l, now).days };
+}
 function addDays(dateStr, n) {
   var d = new Date(dateStr);
   d.setDate(d.getDate() + Number(n));
@@ -2678,8 +2686,9 @@ function calcRenewalPrice() {
     calcPrice = Math.round(basePrice / 30 * days);
     label = '(' + basePrice.toLocaleString() + ' ÷ 30 × ' + days + ' يوم)';
   } else {
-    calcPrice = basePrice;
-    label = 'السعر الشهري الأساسي';
+    const months = parseInt(document.getElementById('f_months')?.value) || 1;
+    calcPrice = basePrice * months;
+    label = months === 1 ? 'السعر الشهري الأساسي' : '(' + basePrice.toLocaleString() + ' × ' + months + ' أشهر)';
   }
   const finalPrice = Math.max(0, calcPrice - discount);
   priceField.value = finalPrice;
@@ -2791,7 +2800,7 @@ async function saveRenew(aptId) {
       record_id: rnHist.recordId, tenant_name: old.tenantName, tenant_id: old.tenantId || '',
       tenant_id_type: old.tenantIdType || 'بطاقة شخصية', tenant_phone: old.tenantPhone || '',
       nationality: old.nationality || '', companions: parseInt(old.companions) || 0,
-      deposit: parseFloat(old.deposit) || 300, start_date: old.startDate || null, end_date: old.endDate || null,
+      deposit: depositOf(old.deposit), start_date: old.startDate || null, end_date: old.endDate || null,
       duration: String(old.months || '1'), price: parseFloat(old.price) || 0, reason: 'تجديد', notes: old.notes || '',
       contract_num: old.contractNum || null, elec_meter_in: old.elecMeterIn || null, water_meter_in: old.waterMeterIn || null,
       elec_meter_out: form.elecMeterIn || null, water_meter_out: form.waterMeterIn || null,
@@ -2803,7 +2812,7 @@ async function saveRenew(aptId) {
     var rpcNew = {
       tenant_name: form.tenantName, tenant_id: form.tenantId || '', tenant_id_type: form.tenantIdType || 'بطاقة شخصية',
       tenant_phone: form.tenantPhone || '', nationality: form.nationality || '',
-      companions: parseInt(form.companions) || 0, deposit: parseFloat(form.deposit) || 300,
+      companions: parseInt(form.companions) || 0, deposit: depositOf(form.deposit),
       start_date: form.startDate || null, end_date: form.endDate || null, duration: String(form.months || '1'),
       price: parseFloat(form.price) || 0, notes: form.notes || '', contract_num: old.contractNum || null,
       rented_at: form.rentedAt, elec_meter_in: form.elecMeterIn || null, water_meter_in: form.waterMeterIn || null,
@@ -2859,11 +2868,23 @@ function vacate(aptId) {
     + utilPriceFieldsHtml('vc', 'calcVacateCost(' + aptId + ')')
     + '<div id="vacateCostBox" style="display:none;margin-top:12px;padding:12px;background:rgba(61,170,112,0.1);border:1px solid rgba(61,170,112,0.25);border-radius:8px;font-size:13px;"></div>'
     + '</div>'
+    + vacateRentHtml(l)
     + '<div style="display:flex;gap:10px;justify-content:flex-end;">'
     + '<button onclick="closeModal()" class="btn-cancel">إلغاء</button>'
     + '<button onclick="confirmVacate(' + aptId + ')" style="padding:10px 24px;border-radius:9px;border:none;background:linear-gradient(135deg,#E05252,#FF7070);color:#fff;cursor:pointer;font-weight:800;font-family:inherit;font-size:14px;">تأكيد الإخلاء</button>'
     + '</div></div>'
   );
+}
+
+function vacateRentHtml(l) {
+  var agreed = Number(l.price) || 0, v = vacateRent(l, new Date());
+  var note = v.price < agreed
+    ? 'عقد مجدَّد أُخلي بعد ' + v.days + ' يوم: يُرد للنزيل ' + (agreed - v.price).toLocaleString() + ' ريال.'
+    : (!l.isRenewal && new Date() < new Date(l.endDate) ? 'العقد الأول: لا يُرد فرق الإيجار عند الإخلاء المبكر.' : 'لا فرق مستحق للرد.');
+  return '<div style="padding:14px;background:rgba(201,168,76,0.07);border:1px solid rgba(201,168,76,0.25);border-radius:10px;margin-bottom:14px;">'
+    + '<div style="font-weight:800;color:#E8C96A;margin-bottom:8px;font-size:13px;">🏠 الإيجار النهائي (ريال سعودي)</div>'
+    + '<input id="vc_rent" type="number" min="0" max="' + agreed + '" value="' + v.price + '" style="width:100%;padding:8px 12px;border:1px solid rgba(201,168,76,0.3);border-radius:8px;font-family:inherit;font-size:14px;background:rgba(255,255,255,0.04);color:#F0F4F8;outline:none;text-align:right;">'
+    + '<div style="font-size:12px;color:#8FA3B1;margin-top:6px;">المتفق عليه: ' + agreed.toLocaleString() + ' ريال. ' + note + '</div></div>';
 }
 
 function calcVacateCost(aptId) {
@@ -2903,22 +2924,17 @@ async function confirmVacate(aptId) {
   var old = leases[aptId];
   if (!old) { closeModal(); return; }
 
-  // إعادة حساب السعر تلقائياً لو الإخلاء صار قبل اكتمال مدة العقد المخطط لها (نسيان شائع عند الموظف)
-  var apt = APARTMENTS.find(function(a){ return a.id === aptId; });
-  var vacateDate = new Date();
-  var startD = new Date(old.startDate);
-  var plannedEnd = new Date(old.endDate);
-  var actualDays = Math.round((vacateDate - startD) / 86400000);
-  var finalPrice = Number(old.price);
-  var priceNote = '';
-  if (vacateDate < plannedEnd && actualDays > 0 && actualDays < 30) {
-    var basePrice = apt ? apt.price : old.price;
-    var recalced = Math.round(basePrice / 30 * actualDays);
-    if (recalced !== finalPrice) {
-      finalPrice = recalced;
-      priceNote = '\n\n⚠️ إخلاء مبكر قبل اكتمال المدة (' + actualDays + ' يوم فعلي بدل الشهر الكامل) — تم تصحيح الإيجار تلقائياً من ' + Number(old.price).toLocaleString() + ' إلى ' + finalPrice.toLocaleString() + ' ريال حسب السياسة السعرية.';
-    }
+  // الإيجار النهائي مقترح حسب سياسة الإخلاء المبكر، ويمكن تعديله في النافذة، ولا يزيد عن المتفق عليه
+  var agreedPrice = Number(old.price) || 0;
+  var rentEl = document.getElementById('vc_rent');
+  var finalPrice = rentEl && rentEl.value !== '' ? Number(rentEl.value) : vacateRent(old, new Date()).price;
+  if (!(finalPrice >= 0) || finalPrice > agreedPrice) {
+    alert('⛔ الإيجار النهائي يجب أن يكون بين صفر و' + agreedPrice.toLocaleString() + ' ريال (المتفق عليه في العقد).');
+    return;
   }
+  var priceNote = finalPrice < agreedPrice
+    ? '\n\n⚠️ الإيجار النهائي ' + finalPrice.toLocaleString() + ' بدل ' + agreedPrice.toLocaleString() + ' ريال. المبلغ الذي يُرد للنزيل: ' + (agreedPrice - finalPrice).toLocaleString() + ' ريال.'
+    : '';
 
   if (!confirm('هل تريد فعلاً إخلاء شقة ' + aptId + ' من النزيل "' + (old.tenantName||'') + '"؟' + priceNote)) return;
   var elecOut  = document.getElementById('vc_elec')?.value  || '';
@@ -2955,7 +2971,7 @@ async function confirmVacate(aptId) {
     record_id: histEntry.recordId, tenant_name: old.tenantName, tenant_id: old.tenantId || '',
     tenant_id_type: old.tenantIdType || 'بطاقة شخصية', tenant_phone: old.tenantPhone || '',
     nationality: old.nationality || '', companions: parseInt(old.companions) || 0,
-    deposit: parseFloat(old.deposit) || 300, start_date: old.startDate || null, end_date: old.endDate || null,
+    deposit: depositOf(old.deposit), start_date: old.startDate || null, end_date: old.endDate || null,
     duration: String(old.months || '1'), price: parseFloat(finalPrice) || 0, reason: 'إخلاء', notes: old.notes || '',
     contract_num: old.contractNum || null, elec_meter_in: old.elecMeterIn || null, water_meter_in: old.waterMeterIn || null,
     elec_meter_out: elecOut || null, water_meter_out: waterOut || null,
@@ -2990,7 +3006,7 @@ async function confirmVacate(aptId) {
     meterReadings[meterKey(aptId, vNow.getFullYear(), vNow.getMonth()+1)] = { elec: elecOut, water: waterOut, recordedAt: vNow.toISOString() };
     localStorage.setItem('kayan_meters', JSON.stringify(meterReadings));
   }
-  logActivity('إخلاء شقة', 'شقة ' + aptId + ' — ' + (old.tenantName||'') + (priceNote ? ' (تصحيح سعر تلقائي)' : ''));
+  logActivity('إخلاء شقة', 'شقة ' + aptId + ' — ' + (old.tenantName||'') + (priceNote ? ' (إيجار نهائي ' + finalPrice + ')' : ''));
   render(); closeModal();
 }
 
@@ -3117,10 +3133,10 @@ function openEditModal(aptId) {
     + phoneFieldHtml('ed_phone_code','ed_phone', l.tenantPhone, false)
     + '<div class="form-field"><label>الجنسية</label><input id="ed_nat" value="'+escHtml((l.nationality||''))+'"></div>'
     + '<div class="form-field"><label>عدد المرافقين</label><input id="ed_comp" type="number" min="0" value="'+escHtml((l.companions||0))+'"></div>'
-    + '<div class="form-field"><label>التأمين (ريال)</label><input id="ed_dep" type="number" value="'+escHtml((l.deposit||300))+'"></div>'
+    + '<div class="form-field"><label>التأمين (ريال)</label><input id="ed_dep" type="number" value="'+escHtml(depositOf(l.deposit))+'"></div>'
     + '<div class="form-field"><label>تاريخ البدء</label><input id="ed_start" type="date" value="'+(l.startDate||'')+'"></div>'
     + '<div class="form-field"><label>تاريخ الانتهاء</label><input id="ed_end" type="date" value="'+(l.endDate||'')+'"></div>'
-    + '<div class="form-field"><label>الإيجار الشهري (ريال)</label><input id="ed_price" type="number" value="'+(l.price||'')+'"></div>'
+    + '<div class="form-field"><label>إجمالي إيجار المدة (ريال)</label><input id="ed_price" type="number" value="'+(l.price||'')+'"></div>'
     + '</div>'
     + '<div class="form-field"><label>ملاحظات</label><textarea id="ed_notes" style="width:100%;padding:9px 12px;border:1px solid rgba(201,168,76,0.2);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.04);color:#F0F4F8;outline:none;min-height:60px;resize:vertical;">'+escHtml((l.notes||''))+'</textarea></div>'
     + '<div style="padding:14px;background:rgba(224,82,82,0.06);border:1px solid rgba(224,82,82,0.2);border-radius:10px;margin-bottom:14px;">'
@@ -3170,7 +3186,7 @@ function saveEdit(aptId) {
     tenantPhone:  buildPhoneNumber(document.getElementById('ed_phone_code')?.value, document.getElementById('ed_phone')?.value),
     nationality:  document.getElementById('ed_nat')?.value.trim()    || '',
     companions:   document.getElementById('ed_comp')?.value          || 0,
-    deposit:      document.getElementById('ed_dep')?.value           || 300,
+    deposit:      depositOf(document.getElementById('ed_dep')?.value),
     startDate:    startVal,
     endDate:      endVal,
     price:        document.getElementById('ed_price')?.value         || l.price,
@@ -3362,17 +3378,21 @@ function getContractHTML(aptId, useNewNum, overrideLease) {
     ['رقم الجوال', l.tenantPhone||'—', 'عدد المرافقين', l.companions||'0'],
     ['الغرض', 'سكن', '', ''],
   ];
+  // السعر المحفوظ هو إجمالي المدة، فلا يُكتب «شهرياً» إلا لعقد الشهر الواحد
+  var durDays = /d$/.test(String(l.months || '')), oneMonth = String(l.months || '1') === '1';
+  var durText = durDays ? String(l.months).replace('d','') + ' يوم' : (l.months||'1') + ' شهر';
+  var rentLabel = oneMonth ? 'الإيجار الشهري' : 'إجمالي إيجار المدة';
   var rows2 = [
     ['رقم الشقة',       apt.number,                      'نوع الشقة',    apt.type],
     ['بداية المدة',     formatDate(l.startDate),          'نهاية المدة',  formatDate(l.endDate)],
-    ['مدة الإيجار', (l.months && String(l.months).endsWith('d') ? String(l.months).replace('d','') + ' يوم' : (l.months||'1') + ' شهر'), 'عدد الأيام', (function(){ var d=new Date(l.endDate)-new Date(l.startDate); return Math.ceil(d/86400000)+' يوم'; }())],
-    ['الإيجار الشهري',  Number(l.price).toLocaleString()+' ريال سعودي', 'مبلغ التأمين', Number(l.deposit).toLocaleString()+' ريال سعودي'],
+    ['مدة الإيجار', durText, 'عدد الأيام', (function(){ var d=new Date(l.endDate)-new Date(l.startDate); return Math.ceil(d/86400000)+' يوم'; }())],
+    [rentLabel,  Number(l.price).toLocaleString()+' ريال سعودي', 'مبلغ التأمين', Number(l.deposit).toLocaleString()+' ريال سعودي'],
     ['طريقة الدفع',    'نقداً / تحويل بنكي',             'موعد الدفع',   'مقدماً قبل بدء كل شهر'],
   ];
 
   var clauses = [
     'يُعدّ هذا العقد ملزماً للطرفين من تاريخ التوقيع عليه.',
-    'مدة الإيجار شهر واحد وينتهي تلقائياً بانتهاء مدته دون الحاجة لأي إشعار. وإذا رغب المستأجر في التجديد وجب عليه إبلاغ الإدارة كتابةً قبل (5) أيام من انتهاء العقد، ويُوقَّع عقد جديد لكل فترة تجديد.',
+    'مدة الإيجار ' + (oneMonth ? 'شهر واحد' : durText) + ' وينتهي تلقائياً بانتهاء مدته دون الحاجة لأي إشعار. وإذا رغب المستأجر في التجديد وجب عليه إبلاغ الإدارة كتابةً قبل (5) أيام من انتهاء العقد، ويُوقَّع عقد جديد لكل فترة تجديد.',
     'يلتزم المستأجر بالدفع مقدماً في اليوم الأول من كل شهر.',
     'يدفع المستأجر عند التعاقد مبلغ ('+Number(l.deposit).toLocaleString()+') ريال سعودي كتأمين، يُستردّ عند الإخلاء بعد إجراء الجرد والتحقق من سلامة محتويات الشقة وخصم قيمة أي تلفيات.',
     'على المستأجر إبراز هويته الشخصية سارية المفعول عند التعاقد، وإبراز وثيقة عقد الزواج في حال كانت الإقامة مع العائلة — وذلك امتثالاً لتعليمات السلطة المحلية في محافظة تعز.',
@@ -3459,7 +3479,7 @@ function getContractHTML(aptId, useNewNum, overrideLease) {
   +'<tr><td style="border:1px solid #ccc;padding:7px 10px;background:#EBF3FA;font-weight:700;color:#2C5F8A;">نوع الهوية</td><td style="border:1px solid #ccc;padding:7px 10px;">'+escHtml((l.tenantIdType||'بطاقة شخصية'))+'</td><td style="border:1px solid #ccc;padding:7px 10px;background:#EBF3FA;font-weight:700;color:#2C5F8A;">رقم الهوية</td><td style="border:1px solid #ccc;padding:7px 10px;">'+escHtml(l.tenantId)+'</td></tr>'
   +'<tr><td style="border:1px solid #ccc;padding:7px 10px;background:#EBF3FA;font-weight:700;color:#2C5F8A;">رقم الجوال</td><td style="border:1px solid #ccc;padding:7px 10px;" colspan="3">'+escHtml((l.tenantPhone||'—'))+'</td></tr>'
   +'<tr><td style="border:1px solid #ccc;padding:7px 10px;background:#EBF3FA;font-weight:700;color:#2C5F8A;">تاريخ الدخول</td><td style="border:1px solid #ccc;padding:7px 10px;">'+formatDate(l.startDate)+'</td><td style="border:1px solid #ccc;padding:7px 10px;background:#EBF3FA;font-weight:700;color:#2C5F8A;">تاريخ الانتهاء</td><td style="border:1px solid #ccc;padding:7px 10px;">'+formatDate(l.endDate)+'</td></tr>'
-  +'<tr><td style="border:1px solid #ccc;padding:7px 10px;background:#EBF3FA;font-weight:700;color:#2C5F8A;">الإيجار الشهري</td><td style="border:1px solid #ccc;padding:7px 10px;font-weight:700;color:#C9701A;">'+Number(l.price).toLocaleString()+' ريال</td><td style="border:1px solid #ccc;padding:7px 10px;background:#EBF3FA;font-weight:700;color:#2C5F8A;">مبلغ التأمين</td><td style="border:1px solid #ccc;padding:7px 10px;">'+Number(l.deposit).toLocaleString()+' ريال</td></tr>'
+  +'<tr><td style="border:1px solid #ccc;padding:7px 10px;background:#EBF3FA;font-weight:700;color:#2C5F8A;">'+rentLabel+'</td><td style="border:1px solid #ccc;padding:7px 10px;font-weight:700;color:#C9701A;">'+Number(l.price).toLocaleString()+' ريال</td><td style="border:1px solid #ccc;padding:7px 10px;background:#EBF3FA;font-weight:700;color:#2C5F8A;">مبلغ التأمين</td><td style="border:1px solid #ccc;padding:7px 10px;">'+Number(l.deposit).toLocaleString()+' ريال</td></tr>'
   +'</table>'
   +'<div style="background:#EBF3FA;border-radius:8px;padding:14px;margin-bottom:14px;">'
   +'<div style="font-weight:800;color:#2C5F8A;margin-bottom:10px;font-size:14px;">⚡ قراءة العداد عند الدخول</div>'
@@ -3671,7 +3691,7 @@ function openNewTenantModal() {
           <input id="nt_days" type="number" min="1" max="365" value="10" oninput="updateNTEnd()" style="width:100%;padding:9px 12px;border:1px solid rgba(201,168,76,0.2);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.04);color:#F0F4F8;outline:none;">
         </div>
         <div class="form-field"><label>تاريخ الانتهاء</label><input id="nt_end" readonly style="width:100%;padding:9px 12px;border:1px solid rgba(255,255,255,0.08);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.02);color:#8FA3B1;outline:none;" value="${addMonths(today,1)}"></div>
-        <div class="form-field"><label>الإيجار الشهري (ريال) — محسوب تلقائياً حسب السياسة السعرية</label><input id="nt_price" type="number" readonly style="width:100%;padding:9px 12px;border:1px solid rgba(201,168,76,0.2);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.02);color:#8FA3B1;outline:none;cursor:not-allowed;">
+        <div class="form-field"><label>إجمالي إيجار المدة (ريال) — محسوب تلقائياً حسب السياسة السعرية</label><input id="nt_price" type="number" readonly style="width:100%;padding:9px 12px;border:1px solid rgba(201,168,76,0.2);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.02);color:#8FA3B1;outline:none;cursor:not-allowed;">
           <div id="nt_price_note" style="font-size:11px;color:#E8C96A;margin-top:5px;line-height:1.6;"></div>
         </div>
         <div class="form-field"><label>خصم يدوي (ريال — اختياري)</label><input id="nt_discount" type="number" min="0" value="0" oninput="calcNewTenantPrice()" style="width:100%;padding:9px 12px;border:1px solid rgba(61,170,112,0.3);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.04);color:#F0F4F8;outline:none;">
@@ -3720,8 +3740,9 @@ function calcNewTenantPrice() {
   const dtype = document.getElementById('nt_duration_type')?.value || 'months';
   let calcPrice, label;
   if (dtype === 'months') {
-    calcPrice = apt.price;
-    label = 'السعر الأساسي';
+    const months = parseInt(document.getElementById('nt_months')?.value) || 1;
+    calcPrice = apt.price * months;
+    label = months === 1 ? 'السعر الأساسي' : '(' + apt.price.toLocaleString() + ' × ' + months + ' أشهر)';
   } else {
     const days = parseInt(document.getElementById('nt_days')?.value) || 10;
     let mult;
@@ -3890,7 +3911,7 @@ function openTransferModal(fromAptId) {
     + '<div class="form-field"><label>تاريخ الانتهاء</label><input id="tr_end" readonly style="width:100%;padding:9px 12px;border:1px solid rgba(255,255,255,0.08);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.02);color:#8FA3B1;outline:none;" value="' + old_endDate + '"></div>'
     + '<div class="form-field"><label>الإيجار المستحق للشقة الجديدة (ريال) — يُحدَّد تلقائياً</label><input id="tr_price" type="number" readonly style="width:100%;padding:9px 12px;border:1px solid rgba(201,168,76,0.2);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.02);color:#8FA3B1;outline:none;cursor:not-allowed;"><div id="tr_price_note" style="font-size:11px;color:#E8C96A;margin-top:5px;line-height:1.6;"></div></div>'
     + '<div class="form-field"><label>خصم يدوي (ريال — اختياري)</label><input id="tr_discount" type="number" min="0" value="0" oninput="calcTransferPrice(' + fromAptId + ')" style="width:100%;padding:9px 12px;border:1px solid rgba(61,170,112,0.3);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.04);color:#F0F4F8;outline:none;"></div>'
-    + '<div class="form-field"><label>التأمين (ريال)</label><input id="tr_dep" type="number" value="' + (l.deposit||300) + '" style="width:100%;padding:9px 12px;border:1px solid rgba(201,168,76,0.2);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.04);color:#F0F4F8;outline:none;"></div>'
+    + '<div class="form-field"><label>التأمين (ريال)</label><input id="tr_dep" type="number" value="' + depositOf(l.deposit) + '" style="width:100%;padding:9px 12px;border:1px solid rgba(201,168,76,0.2);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.04);color:#F0F4F8;outline:none;"></div>'
     + '</div>'
     + '<div class="form-field"><label>ملاحظات</label><textarea id="tr_notes" style="width:100%;padding:9px 12px;border:1px solid rgba(201,168,76,0.2);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.04);color:#F0F4F8;outline:none;min-height:60px;resize:vertical;">منقول من شقة ' + fromApt.number + (l.notes ? ' — ' + escHtml(l.notes) : '') + '</textarea></div>'
 
@@ -3972,8 +3993,9 @@ function calcTransferPrice(fromAptId) {
   } else {
     var dtype = document.getElementById('tr_duration_type')?.value || 'months';
     if (dtype === 'months') {
-      calcPrice = apt.price;
-      label = 'السعر الأساسي';
+      var trMonths = parseInt(document.getElementById('tr_months')?.value) || 1;
+      calcPrice = apt.price * trMonths;
+      label = trMonths === 1 ? 'السعر الأساسي' : '(' + apt.price.toLocaleString() + ' × ' + trMonths + ' أشهر)';
     } else {
       var days = parseInt(document.getElementById('tr_days')?.value) || 10;
       var mult;
@@ -4074,22 +4096,17 @@ async function confirmTransfer(fromAptId) {
   var vacateDate = new Date();
   var startD = new Date(old.startDate);
   var plannedEnd = new Date(old.endDate);
-  var actualDays = Math.round((vacateDate - startD) / 86400000);
-  var finalPrice = Number(old.price);
+  var srcRent = proratedRent(old, vacateDate), actualDays = srcRent.days;
+  var finalPrice = srcRent.price;
   var priceNote = '';
-  if (vacateDate < plannedEnd && actualDays > 0 && actualDays < 30) {
-    var basePrice = fromApt ? fromApt.price : old.price;
-    var recalced = Math.round(basePrice / 30 * actualDays);
-    if (recalced !== finalPrice) {
-      finalPrice = recalced;
-      priceNote = '\n\n⚠️ نقل قبل اكتمال مدة العقد في شقة ' + fromApt.number + ' (' + actualDays + ' يوم فعلي بدل الشهر الكامل) — تم تصحيح الإيجار المستحق تلقائياً من ' + Number(old.price).toLocaleString() + ' إلى ' + finalPrice.toLocaleString() + ' ريال.';
-    }
+  if (finalPrice < Number(old.price)) {
+    priceNote = '\n\n⚠️ نقل قبل اكتمال مدة العقد في شقة ' + fromApt.number + ' (' + actualDays + ' يوم فعلي) — إيجارها المستحق ' + finalPrice.toLocaleString() + ' بدل ' + Number(old.price).toLocaleString() + ' ريال.';
   }
 
   var newStart   = document.getElementById('tr_start')?.value || vacateDate.toISOString().slice(0,10);
   var newEnd     = document.getElementById('tr_end')?.value;
   var newPrice   = document.getElementById('tr_price')?.value;
-  var newDeposit = document.getElementById('tr_dep')?.value || old.deposit || 300;
+  var newDeposit = depositOf(document.getElementById('tr_dep')?.value);
   var newNotes   = document.getElementById('tr_notes')?.value || '';
   var termMode   = document.getElementById('tr_term_mode')?.value || 'remaining';
   var termNote   = '';
@@ -4151,7 +4168,7 @@ async function confirmTransfer(fromAptId) {
     record_id: trHist.recordId, tenant_name: old.tenantName, tenant_id: old.tenantId || '',
     tenant_id_type: old.tenantIdType || 'بطاقة شخصية', tenant_phone: old.tenantPhone || '',
     nationality: old.nationality || '', companions: parseInt(old.companions) || 0,
-    deposit: parseFloat(old.deposit) || 300, start_date: old.startDate || null, end_date: old.endDate || null,
+    deposit: depositOf(old.deposit), start_date: old.startDate || null, end_date: old.endDate || null,
     duration: String(old.months || '1'), price: parseFloat(finalPrice) || 0, reason: 'نقل لشقة أخرى', notes: old.notes || '',
     contract_num: old.contractNum || null, elec_meter_in: old.elecMeterIn || null, water_meter_in: old.waterMeterIn || null,
     elec_meter_out: elecOut || null, water_meter_out: waterOut || null,
@@ -4163,7 +4180,7 @@ async function confirmTransfer(fromAptId) {
   var rpcTo = {
     tenant_name: old.tenantName, tenant_id: old.tenantId || '', tenant_id_type: old.tenantIdType || 'بطاقة شخصية',
     tenant_phone: old.tenantPhone || '', nationality: old.nationality || '',
-    companions: parseInt(old.companions) || 0, deposit: parseFloat(newDeposit) || 300,
+    companions: parseInt(old.companions) || 0, deposit: depositOf(newDeposit),
     start_date: newStart || null, end_date: newEnd || null, duration: String(newMonths || '1'),
     price: parseFloat(newPrice) || 0, notes: newNotes || '', contract_num: contractNum,
     rented_at: trLease.rentedAt, elec_meter_in: elecIn || null, water_meter_in: waterIn || null,
@@ -4198,7 +4215,7 @@ async function confirmTransfer(fromAptId) {
     meterReadings[meterKey(fromAptId, vNow.getFullYear(), vNow.getMonth()+1)] = { elec: elecOut, water: waterOut, recordedAt: vNow.toISOString() };
     localStorage.setItem('kayan_meters', JSON.stringify(meterReadings));
   }
-  logActivity('نقل نزيل لشقة أخرى', (old.tenantName||'') + ' — من شقة ' + fromApt.number + ' إلى شقة ' + toApt.number + (priceNote ? ' (تصحيح سعر تلقائي)' : ''));
+  logActivity('نقل نزيل لشقة أخرى', (old.tenantName||'') + ' — من شقة ' + fromApt.number + ' إلى شقة ' + toApt.number + (priceNote ? ' (إيجار نهائي ' + finalPrice + ')' : ''));
   render();
   closeModal();
   printContract(toAptId, true);
@@ -4621,92 +4638,144 @@ function initCustomReportDefaults() {
   }
 }
 
-// ── حساب وعرض تقرير الفترة المخصصة (أساس نقدي: تاريخ استلام الإيجار الفعلي) ──
+// ── الحساب المالي الموحّد: مصدر واحد لكل الشاشات والتقارير والإقفال ──
+// الإيجار: قيمة العقود التي بدأت داخل الفترة، والعقد يُحسب مرة واحدة في شهر بدايته.
+// الكهرباء والماء: مبالغ التصفية عند الإخلاء أو التجديد أو النقل، بتاريخ التصفية.
+function toYMD(v) {
+  if (!v) return '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : localYMD(new Date(v));
+}
+function monthRange(y, m) {
+  return { from: localYMD(new Date(y, m-1, 1)), to: localYMD(new Date(y, m, 0)) };
+}
+// رقم الشقة ونوع المبلغ من بيان الدخل الإضافي المكتوب يدوياً (مثل: كهرباء وماء شقة 3)
+function parseUtilNote(note) {
+  var t = String(note || '').replace(/[٠-٩]/g, function(d){ return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); });
+  var e = /كهرب/.test(t), w = /ماء|مياه/.test(t);
+  if (!e && !w) return null;
+  var a = t.match(/شق[ةه]\s*(?:رقم\s*)?(\d+)/);
+  return { elec: e, water: w, apt: a ? a[1] : null };
+}
+// كل تصفيات الكهرباء والماء. التصفية المسجّلة يدوياً في «دخل إضافي» لا تُحسب مرتين: يُعتمد المبلغ اليدوي
+function getUtilSettlements() {
+  var out = [];
+  APARTMENTS.forEach(function(a) {
+    (history[a.id] || []).forEach(function(h) {
+      if (h.reason !== 'إخلاء' && h.reason !== 'تجديد' && h.reason !== 'نقل لشقة أخرى') return;
+      var has = function(v) { return v != null && v !== ''; };
+      var measured = !!(h.elecMeterOut || h.waterMeterOut);
+      var elecIn = parseFloat(h.elecMeterIn || 0), elecOut = parseFloat(h.elecMeterOut || 0);
+      var waterIn = parseFloat(h.waterMeterIn || 0), waterOut = parseFloat(h.waterMeterOut || 0);
+      var bills = recordUtilBills(h, elecOut - elecIn, waterOut - waterIn);
+      // بلا قراءة دخول ولا مبلغ محفوظ لا يمكن معرفة الاستهلاك
+      var noE = !has(h.elecAmount) && !!h.elecMeterOut && !h.elecMeterIn;
+      var noW = !has(h.waterAmount) && !!h.waterMeterOut && !h.waterMeterIn;
+      out.push({ apt: a.number, name: h.tenantName, reason: h.reason, active: false, measured: measured,
+        date: toYMD(h.endedAt || h.endDate), usedEndedAt: !!h.endedAt,
+        eb: noE ? 0 : bills.eb, wb: noW ? 0 : bills.wb,
+        elecFrom: elecIn, elecTo: elecOut, waterFrom: waterIn, waterTo: waterOut,
+        flagBack: !noE && !noW && (elecOut - elecIn < 0 || waterOut - waterIn < 0) && measured,
+        flagNoBaseline: noE || noW, manualElec: false, manualWater: false });
+    });
+  });
+  var pairs = [];
+  incomeEntries.forEach(function(inc) {
+    var n = parseUtilNote(inc.note);
+    if (!n || !n.apt) return;
+    out.forEach(function(u) {
+      if (!u.measured || String(u.apt) !== n.apt || u.eb + u.wb <= 0) return;
+      var diff = Math.abs(new Date(inc.date) - new Date(u.date)) / 86400000;
+      if (diff <= 15) pairs.push({ inc: inc, n: n, u: u, diff: diff });
+    });
+  });
+  pairs.sort(function(x, y) { return x.diff - y.diff; });
+  var used = [];
+  pairs.forEach(function(p) {
+    if (used.indexOf(p.inc) !== -1) return;
+    if (!((p.n.elec && !p.u.manualElec) || (p.n.water && !p.u.manualWater))) return;
+    used.push(p.inc);
+    if (p.n.elec) p.u.manualElec = true;
+    if (p.n.water) p.u.manualWater = true;
+  });
+  out.forEach(function(u) { u.counted = (u.manualElec ? 0 : u.eb) + (u.manualWater ? 0 : u.wb); });
+  return out;
+}
+function computeFinance(from, to) {
+  var inRange = function(d) { return !!d && d >= from && d <= to; };
+  var r = { from: from, to: to, rentItems: [], totalRent: 0, collected: 0, pending: 0,
+    utilItems: [], excludedUtil: [], totalUtilYER: 0,
+    expItems: [], totalExpSAR: 0, totalExpYER: 0, incItems: [], totalManualIncYER: 0, totalIncSAR: 0 };
+  var addRent = function(a, l, active) {
+    var start = toYMD(l.startDate);
+    if (!inRange(start)) return;
+    var st = getPaymentStatus(a.id, parseInt(start.slice(0, 4)), parseInt(start.slice(5, 7)), l.startDate);
+    var price = Number(l.price) || 0, paid = !!(st && st.paid);
+    r.rentItems.push({ apt: a.number, aptId: a.id, startDate: l.startDate, name: l.tenantName, price: price,
+      active: active, contractNum: l.contractNum || '', paid: paid });
+    r.totalRent += price;
+    if (paid) r.collected += price; else r.pending += price;
+  };
+  APARTMENTS.forEach(function(a) { if (leases[a.id]) addRent(a, leases[a.id], true); });
+  APARTMENTS.forEach(function(a) { (history[a.id] || []).forEach(function(h) { addRent(a, h, false); }); });
+  getUtilSettlements().forEach(function(u) {
+    if (!inRange(u.date)) { r.excludedUtil.push(u); return; }
+    if (!u.measured) return;
+    r.utilItems.push(u); r.totalUtilYER += u.counted;
+  });
+  expenseEntries.forEach(function(e) {
+    if (!inRange(toYMD(e.date))) return;
+    r.expItems.push(e);
+    if (e.currency === 'YER') r.totalExpYER += Number(e.amount); else r.totalExpSAR += Number(e.amount);
+  });
+  incomeEntries.forEach(function(e) {
+    if (!inRange(toYMD(e.date))) return;
+    r.incItems.push(e);
+    if (e.currency === 'YER') r.totalManualIncYER += Number(e.amount); else r.totalIncSAR += Number(e.amount);
+  });
+  var byDate = function(x, y) { return new Date(x.date) - new Date(y.date); };
+  r.expItems.sort(byDate); r.incItems.sort(byDate);
+  r.totalIncYER = r.totalManualIncYER + r.totalUtilYER;
+  r.netSAR = r.totalRent + r.totalIncSAR - r.totalExpSAR;
+  return r;
+}
+function computeMonthFinance(y, m) { var g = monthRange(y, m); return computeFinance(g.from, g.to); }
+function utilRowHtml(u) {
+  var tag = u.reason === 'تجديد'
+    ? ' <span style="font-size:10px;background:rgba(44,95,138,0.2);color:#7FB3D9;padding:2px 6px;border-radius:4px;">تجديد</span>'
+    : ' <span style="font-size:10px;background:rgba(224,82,82,0.2);color:#FF8A8A;padding:2px 6px;border-radius:4px;">' + (u.reason === 'إخلاء' ? 'إخلاء' : 'نقل') + '</span>';
+  var warn = u.flagBack ? '<div style="color:#FF8A8A;font-weight:800;font-size:11px;margin-top:3px;">🔴 قراءة رجعت للخلف — تحقق من الإدخال</div>'
+    : (u.flagNoBaseline ? '<div style="color:#E8C96A;font-weight:800;font-size:11px;margin-top:3px;">⚠️ لا توجد قراءة دخول — لم يُحسب المبلغ</div>' : '');
+  var manual = (u.manualElec || u.manualWater) ? '<div style="color:#7FB3D9;font-size:11px;margin-top:3px;">مسجّل يدوياً في «دخل إضافي»، فاعتُمد المبلغ اليدوي (التصفية: ' + (u.eb + u.wb).toLocaleString() + ' ﷼ي)</div>' : '';
+  return '<div style="padding:7px 0;border-bottom:1px solid rgba(61,170,112,0.1);">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;">'
+    + '<span style="color:#F0F4F8;">شقة ' + u.apt + ' — ' + escHtml(u.name) + tag + '</span>'
+    + '<span style="font-weight:800;color:#E8C96A;">' + u.counted.toLocaleString() + ' ﷼ي</span></div>'
+    + '<div style="font-size:11px;color:#8FA3B1;margin-top:3px;">⚡ ' + u.elecFrom + ' ← ' + u.elecTo + ' &nbsp;|&nbsp; 💧 ' + u.waterFrom + ' ← ' + u.waterTo + '</div>'
+    + manual + warn + '</div>';
+}
+function needRateHtml(yerNet, rate) {
+  return (yerNet !== 0 && !(rate > 0)) ? '<div style="margin-top:8px;font-size:13px;font-weight:700;color:#E8A020;">⚠️ أدخل سعر الصرف: الصافي لا يشمل الريال اليمني بعد (' + yerNet.toLocaleString() + ' ﷼ي)</div>' : '';
+}
+// آخر سعر صرف محفوظ في الإقفالات حتى نهاية الشهر المطلوب، وإلا أقرب سعر متاح
+function rateForMonth(y, m) {
+  var to = monthRange(y, m).to;
+  var list = periodClosures.filter(function(c) { return Number(c.exchangeRate) > 0; })
+    .sort(function(a, b) { return String(a.toDate).localeCompare(String(b.toDate)); });
+  if (!list.length) return 0;
+  var before = list.filter(function(c) { return String(c.toDate) <= to; });
+  return Number((before.length ? before[before.length-1] : list[0]).exchangeRate);
+}
+
+// ── تقرير الفترة المخصصة: نفس تعريف التقرير الشهري على أي مدى تواريخ ──
 function computeCustomReportData() {
   var fromVal = document.getElementById('customFrom')?.value;
   var toVal   = document.getElementById('customTo')?.value;
   if (!fromVal || !toVal) return null;
-  var fromD = new Date(fromVal + 'T00:00:00');
-  var toD   = new Date(toVal + 'T23:59:59');
-
-  // إيرادات الإيجار: كل دفعة مؤكدة "مسدد" استلامها الفعلي وقع ضمن الفترة
-  var rentItems = [], totalRent = 0;
-  Object.keys(payments).forEach(function(k) {
-    var p = payments[k];
-    if (!p || !p.paid || !p.paidDate) return;
-    var pd = new Date(p.paidDate);
-    if (pd < fromD || pd > toD) return;
-    var parts = k.split('_'); var aptId = parts[0];
-    var apt = APARTMENTS.find(function(a){ return String(a.id) === String(aptId); });
-    // ربط الدفعة بصاحبها الحقيقي حسب leaseStart المخزّن معها (مو النزيل الحالي للشقة دائماً)
-    var leaseStart = p.leaseStart || (parts.length > 3 ? parts.slice(3).join('_') : '');
-    var tenantName = '';
-    if (leaseStart) {
-      if (leases[aptId] && String(leases[aptId].startDate) === String(leaseStart)) {
-        tenantName = leases[aptId].tenantName;
-      } else {
-        var matchH = (history[aptId] || []).find(function(x){ return String(x.startDate) === String(leaseStart); });
-        if (matchH) tenantName = matchH.tenantName;
-      }
-    }
-    if (!tenantName) {
-      // سجلات قديمة بدون leaseStart — نطابق حسب تاريخ الدفع الفعلي مقابل فترة إقامة كل نزيل
-      var byDate = null;
-      if (leases[aptId] && leases[aptId].startDate && leases[aptId].endDate) {
-        var ls = new Date(leases[aptId].startDate), le = new Date(leases[aptId].endDate);
-        if (pd >= ls && pd <= le) byDate = leases[aptId].tenantName;
-      }
-      if (!byDate) {
-        var matchByDate = (history[aptId] || []).find(function(x){
-          if (!x.startDate || !x.endDate) return false;
-          var hs = new Date(x.startDate), he = new Date(x.endDate);
-          return pd >= hs && pd <= he;
-        });
-        if (matchByDate) byDate = matchByDate.tenantName;
-      }
-      tenantName = byDate || (leases[aptId] && leases[aptId].tenantName) || ((history[aptId] || []).slice().reverse().find(function(x){ return true; }) || {}).tenantName || '';
-    }
-    rentItems.push({ apt: apt ? apt.number : aptId, tenant: tenantName, date: p.paidDate, amount: Number(p.amount || 0) });
-    totalRent += Number(p.amount || 0);
-  });
-  // تجميع: لو نفس النزيل ونفس الشقة له أكثر من دفعة بنفس الفترة (مثلاً دفعة أساسية + تمديد)،
-  // تُدمج بسطر واحد بمبلغ إجمالي — سطران منفصلان يظهران بس لو الاسم مختلف فعلاً (نزيلان مختلفان).
-  var groupedMap = {};
-  rentItems.forEach(function(r) {
-    var gk = r.apt + '||' + r.tenant;
-    if (!groupedMap[gk]) {
-      groupedMap[gk] = { apt: r.apt, tenant: r.tenant, date: r.date, amount: 0 };
-    }
-    groupedMap[gk].amount += r.amount;
-    if (new Date(r.date) < new Date(groupedMap[gk].date)) groupedMap[gk].date = r.date;
-  });
-  rentItems = Object.keys(groupedMap).map(function(k){ return groupedMap[k]; });
-  rentItems.sort(function(a,b){ return new Date(a.date) - new Date(b.date); });
-
-  // المصاريف: كل مصروف مؤرخ ضمن الفترة
-  var expItems = [], totalExpSAR = 0, totalExpYER = 0;
-  expenseEntries.forEach(function(e) {
-    var ed = new Date(e.date + 'T12:00:00');
-    if (ed < fromD || ed > toD) return;
-    expItems.push(e);
-    if (e.currency === 'YER') totalExpYER += Number(e.amount); else totalExpSAR += Number(e.amount);
-  });
-  expItems.sort(function(a,b){ return new Date(a.date) - new Date(b.date); });
-
-  // الدخل الإضافي: كهرباء، ماء، أو أي إيراد آخر غير الإيجار، مؤرخ ضمن الفترة
-  var incItems = [], totalIncSAR = 0, totalIncYER = 0;
-  incomeEntries.forEach(function(e) {
-    var ed = new Date(e.date + 'T12:00:00');
-    if (ed < fromD || ed > toD) return;
-    incItems.push(e);
-    if (e.currency === 'YER') totalIncYER += Number(e.amount); else totalIncSAR += Number(e.amount);
-  });
-  incItems.sort(function(a,b){ return new Date(a.date) - new Date(b.date); });
-
-  return { fromVal: fromVal, toVal: toVal, rentItems: rentItems, totalRent: totalRent,
-    expItems: expItems, totalExpSAR: totalExpSAR, totalExpYER: totalExpYER,
-    incItems: incItems, totalIncSAR: totalIncSAR, totalIncYER: totalIncYER,
-    netSAR: totalRent + totalIncSAR - totalExpSAR };
+  var r = computeFinance(fromVal, toVal);
+  r.fromVal = fromVal; r.toVal = toVal;
+  r.rentItems = r.rentItems.map(function(x) { return { apt: x.apt, tenant: x.name, date: x.startDate, amount: x.price, paid: x.paid }; });
+  r.rentItems.sort(function(a, b) { return new Date(a.date) - new Date(b.date); });
+  return r;
 }
 
 function renderCustomReport() {
@@ -4718,17 +4787,18 @@ function renderCustomReport() {
   if (!data || !rentListEl) return;
 
   rentListEl.innerHTML = data.rentItems.length === 0
-    ? '<div style="color:#8FA3B1;padding:8px 0;">لا توجد إيجارات مُحصَّلة ضمن هذه الفترة</div>'
+    ? '<div style="color:#8FA3B1;padding:8px 0;">لا توجد عقود بدأت ضمن هذه الفترة</div>'
     : data.rentItems.map(function(r) {
         var dstr = new Date(r.date).toLocaleDateString('ar-EG');
         return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(61,170,112,0.1);">'
           + '<span style="color:#F0F4F8;">شقة ' + r.apt + ' — ' + escHtml(r.tenant) + ' <span style="font-size:10px;color:#8FA3B1;">(' + dstr + ')</span></span>'
-          + '<span style="font-weight:800;color:#7ECFA0;">' + r.amount.toLocaleString() + ' ﷼س</span></div>';
+          + '<span style="font-weight:800;color:' + (r.paid ? '#7ECFA0' : '#E8C96A') + ';">' + r.amount.toLocaleString() + ' ﷼س' + (r.paid ? '' : ' ⏳') + '</span></div>';
       }).join('');
-  rentTotalEl.innerHTML = 'إجمالي المُحصَّل: ' + data.totalRent.toLocaleString() + ' ريال سعودي';
+  rentTotalEl.innerHTML = 'إجمالي الإيجارات: ' + data.totalRent.toLocaleString() + ' ريال سعودي' + (data.pending > 0 ? ' (منها غير مسدد: ' + data.pending.toLocaleString() + ')' : '');
 
-  incListEl.innerHTML = data.incItems.length === 0
-    ? '<div style="color:#8FA3B1;padding:8px 0;">لا يوجد دخل إضافي مسجّل ضمن هذه الفترة</div>'
+  var utilRows = data.utilItems.map(utilRowHtml).join('');
+  incListEl.innerHTML = utilRows + (data.incItems.length === 0
+    ? (utilRows ? '' : '<div style="color:#8FA3B1;padding:8px 0;">لا يوجد دخل إضافي مسجّل ضمن هذه الفترة</div>')
     : data.incItems.map(function(e) {
         var dstr = new Date(e.date + 'T12:00:00').toLocaleDateString('ar-EG', {day:'numeric', month:'short', year:'numeric'});
         var curLbl = e.currency === 'YER' ? '﷼ي' : '﷼س';
@@ -4739,8 +4809,8 @@ function renderCustomReport() {
           + '</span>'
           + '<span style="display:flex;align-items:center;gap:8px;"><span style="font-weight:800;color:#7ECFA0;">' + Number(e.amount).toLocaleString() + ' ' + curLbl + '</span>'
           + '<button onclick="deleteIncomeEntryUI(\'' + e.id + '\')" style="background:none;border:none;color:#FF8A8A;cursor:pointer;font-size:13px;">🗑️</button></span></div>';
-      }).join('');
-  incTotalEl.innerHTML = 'إجمالي الدخل الإضافي: ' + data.totalIncSAR.toLocaleString() + ' ﷼س'
+      }).join(''));
+  incTotalEl.innerHTML = 'إجمالي الكهرباء والماء والدخل الإضافي: ' + data.totalIncSAR.toLocaleString() + ' ﷼س'
     + (data.totalIncYER > 0 ? ' &nbsp;+&nbsp; ' + data.totalIncYER.toLocaleString() + ' ﷼ي' : '');
 
   expListEl.innerHTML = data.expItems.length === 0
@@ -4763,7 +4833,7 @@ function renderCustomReport() {
   var toStr   = new Date(data.toVal).toLocaleDateString('ar-EG');
   summaryEl.innerHTML = '<div style="font-size:14px;font-weight:800;color:#E8C96A;margin-bottom:10px;">ملخص الفترة: ' + fromStr + ' → ' + toStr + '</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">'
-    + '<div style="background:rgba(61,170,112,0.1);border-radius:8px;padding:14px;border:1px solid rgba(61,170,112,0.2);"><div style="font-size:12px;color:#8FA3B1;margin-bottom:4px;">إجمالي المُحصَّل (إيجار + دخل إضافي)</div><div style="font-size:20px;font-weight:800;color:#7ECFA0;">+ ' + (data.totalRent + data.totalIncSAR).toLocaleString() + ' ﷼س</div></div>'
+    + '<div style="background:rgba(61,170,112,0.1);border-radius:8px;padding:14px;border:1px solid rgba(61,170,112,0.2);"><div style="font-size:12px;color:#8FA3B1;margin-bottom:4px;">الإيراد بالريال السعودي (إيجار + دخل إضافي)</div><div style="font-size:20px;font-weight:800;color:#7ECFA0;">+ ' + (data.totalRent + data.totalIncSAR).toLocaleString() + ' ﷼س</div></div>'
     + '<div style="background:rgba(224,82,82,0.1);border-radius:8px;padding:14px;border:1px solid rgba(224,82,82,0.2);"><div style="font-size:12px;color:#8FA3B1;margin-bottom:4px;">إجمالي المصاريف (ريال سعودي)</div><div style="font-size:20px;font-weight:800;color:#FF8A8A;">- ' + data.totalExpSAR.toLocaleString() + ' ﷼س</div></div>'
     + '</div>'
     + '<div style="margin-top:14px;font-size:18px;font-weight:900;color:' + (data.netSAR >= 0 ? '#7ECFA0' : '#FF8A8A') + ';">صافي الفترة (ريال سعودي): ' + (data.netSAR >= 0 ? '+' : '') + data.netSAR.toLocaleString() + ' ﷼س</div>'
@@ -4794,8 +4864,8 @@ function renderCustomReport() {
           previewEl.innerHTML = lines.length ? (lines.join('<br>') + (preNet<=0 ? ' (لا نسبة عند خسارة أو صفر)':'')) : '';
         }
 
-        if (!totalSalaries && !yerInSar) return '';
-        var html = '';
+        if (!totalSalaries && !yerNet) return '';
+        var html = needRateHtml(yerNet, rate);
         if (yerInSar !== 0) {
           html += '<div style="margin-top:10px;padding-top:10px;border-top:1px dashed rgba(232,160,32,0.3);font-size:13px;color:#8FA3B1;">صافي الريال اليمني: (' + data.totalIncYER.toLocaleString() + ' دخل − ' + data.totalExpYER.toLocaleString() + ' مصروف) ÷ ' + rate.toLocaleString() + ' = <span style="color:' + (yerInSar>=0?'#7ECFA0':'#FF8A8A') + ';font-weight:700;">' + (yerInSar>=0?'+':'') + yerInSar.toLocaleString(undefined,{maximumFractionDigits:0}) + ' ﷼س</span></div>';
         }
@@ -4830,15 +4900,16 @@ function buildCustomReportHTML() {
     + '@media print{@page{size:A4;margin:0}html,body{height:auto !important}body{padding:10mm 12mm;}}'
     + '</style></head><body>'
     + '<div class="header"><h1>كيان للشقق المفروشة</h1><p style="color:#555;font-size:11px;margin:2px 0;">اليمن - تعز - وادي الدحي | جوال: 739970539</p>'
-    + '<div style="font-size:18px;font-weight:800;color:#1B3A5C;margin-top:8px;">تقرير فترة مخصصة (أساس نقدي) — ' + fromStr + ' إلى ' + toStr + '</div></div>'
-    + '<div class="section">الإيجارات المُحصَّلة فعلياً</div>'
-    + '<table><thead><tr><th>الشقة</th><th>المستأجر</th><th>تاريخ الاستلام</th><th>المبلغ</th></tr></thead><tbody>'
-    + (data.rentItems.length === 0 ? '<tr><td colspan="4" style="text-align:center;color:#888;">لا توجد تحصيلات</td></tr>' : data.rentItems.map(function(r){ return '<tr><td>شقة ' + r.apt + '</td><td>' + escHtml(r.tenant) + '</td><td>' + new Date(r.date).toLocaleDateString('ar-EG') + '</td><td>' + r.amount.toLocaleString() + ' ﷼س</td></tr>'; }).join(''))
+    + '<div style="font-size:18px;font-weight:800;color:#1B3A5C;margin-top:8px;">تقرير فترة مخصصة — ' + fromStr + ' إلى ' + toStr + '</div></div>'
+    + '<div class="section">الإيجارات (العقود التي بدأت خلال الفترة)</div>'
+    + '<table><thead><tr><th>الشقة</th><th>المستأجر</th><th>بداية العقد</th><th>المبلغ</th></tr></thead><tbody>'
+    + (data.rentItems.length === 0 ? '<tr><td colspan="4" style="text-align:center;color:#888;">لا توجد عقود</td></tr>' : data.rentItems.map(function(r){ return '<tr><td>شقة ' + r.apt + '</td><td>' + escHtml(r.tenant) + '</td><td>' + new Date(r.date).toLocaleDateString('ar-EG') + '</td><td>' + r.amount.toLocaleString() + ' ﷼س</td></tr>'; }).join(''))
     + '</tbody></table>'
-    + '<div class="total">إجمالي المُحصَّل: ' + data.totalRent.toLocaleString() + ' ريال سعودي</div>'
+    + '<div class="total">إجمالي الإيجارات: ' + data.totalRent.toLocaleString() + ' ريال سعودي</div>'
     + '<div class="section">⚡ الدخل الإضافي (كهرباء، ماء، وغيرها)</div>'
     + '<table><thead><tr><th>البيان</th><th>التاريخ</th><th>المبلغ</th></tr></thead><tbody>'
-    + (data.incItems.length === 0 ? '<tr><td colspan="3" style="text-align:center;color:#888;">لا يوجد دخل إضافي</td></tr>' : data.incItems.map(function(e){ return '<tr><td>' + escHtml(e.note || 'دخل إضافي') + '</td><td>' + new Date(e.date+'T12:00:00').toLocaleDateString('ar-EG') + '</td><td>' + Number(e.amount).toLocaleString() + ' ' + (e.currency==='YER'?'﷼ي':'﷼س') + '</td></tr>'; }).join(''))
+    + data.utilItems.filter(function(u){ return u.counted > 0; }).map(function(u){ return '<tr><td>تصفية كهرباء وماء شقة ' + u.apt + ' — ' + escHtml(u.name) + '</td><td>' + new Date(u.date+'T12:00:00').toLocaleDateString('ar-EG') + '</td><td>' + u.counted.toLocaleString() + ' ﷼ي</td></tr>'; }).join('')
+    + (data.incItems.length === 0 ? (data.totalUtilYER > 0 ? '' : '<tr><td colspan="3" style="text-align:center;color:#888;">لا يوجد دخل إضافي</td></tr>') : data.incItems.map(function(e){ return '<tr><td>' + escHtml(e.note || 'دخل إضافي') + '</td><td>' + new Date(e.date+'T12:00:00').toLocaleDateString('ar-EG') + '</td><td>' + Number(e.amount).toLocaleString() + ' ' + (e.currency==='YER'?'﷼ي':'﷼س') + '</td></tr>'; }).join(''))
     + '</tbody></table>'
     + '<div class="total">إجمالي الدخل الإضافي: ' + data.totalIncSAR.toLocaleString() + ' ﷼س' + (data.totalIncYER>0 ? ' + ' + data.totalIncYER.toLocaleString() + ' ﷼ي' : '') + '</div>'
     + '<div class="section">المصاريف</div>'
@@ -4848,7 +4919,8 @@ function buildCustomReportHTML() {
     + '<div class="total">إجمالي المصاريف: ' + data.totalExpSAR.toLocaleString() + ' ﷼س' + (data.totalExpYER>0 ? ' + ' + data.totalExpYER.toLocaleString() + ' ﷼ي' : '') + '</div>'
     + '<div class="summary">'
     + '<div style="font-size:15px;font-weight:800;color:#1B3A5C;margin-bottom:8px;">ملخص الفترة</div>'
-    + '<div class="net" style="color:' + (data.netSAR>=0?'#2D8A5E':'#C0392B') + ';">صافي الربح (ريال سعودي): ' + (data.netSAR>=0?'+':'') + data.netSAR.toLocaleString() + ' ﷼س</div>'
+    + '<div class="net" style="color:' + (data.netSAR>=0?'#2D8A5E':'#C0392B') + ';">الصافي بالريال السعودي: ' + (data.netSAR>=0?'+':'') + data.netSAR.toLocaleString() + ' ﷼س</div>'
+    + ((data.totalIncYER || data.totalExpYER) ? '<div class="net">الصافي بالريال اليمني: ' + (data.totalIncYER - data.totalExpYER).toLocaleString() + ' ﷼ي</div>' : '')
     + '</div>'
     + '<div style="text-align:center;border-top:1px solid #ccc;margin-top:20px;padding-top:8px;font-size:11px;color:#888;">تم إصدار هذا التقرير بواسطة نظام كيان لإدارة الشقق المفروشة</div>'
     + '</body></html>';
@@ -4900,7 +4972,7 @@ async function closeAndArchivePeriod() {
   var toStr   = new Date(data.toVal).toLocaleDateString('ar-EG');
 
   var msg = 'تأكيد إغلاق وترحيل الفترة من ' + fromStr + ' إلى ' + toStr + '؟\n\n'
-    + 'الإيجارات المُحصَّلة: ' + data.totalRent.toLocaleString() + ' ﷼س\n'
+    + 'الإيجارات (حسب بداية العقد): ' + data.totalRent.toLocaleString() + ' ﷼س\n'
     + (data.totalIncSAR>0 ? ('دخل إضافي (سعودي): ' + data.totalIncSAR.toLocaleString() + ' ﷼س\n') : '')
     + 'المصاريف السعودية: ' + data.totalExpSAR.toLocaleString() + ' ﷼س\n'
     + ((data.totalExpYER>0 || data.totalIncYER>0) ? ('صافي الريال اليمني: ' + data.totalIncYER.toLocaleString() + ' دخل − ' + data.totalExpYER.toLocaleString() + ' مصروف (بسعر ' + rate + ' = ' + yerInSar.toLocaleString(undefined,{maximumFractionDigits:0}) + ' ﷼س)\n') : '')
@@ -4964,31 +5036,9 @@ async function closeAndArchiveMonth() {
     return;
   }
 
-  var totalRentSAR = 0;
-  APARTMENTS.forEach(function(a){
-    var l = leases[a.id]; if (!l) return;
-    var ls = new Date(l.startDate);
-    if (ls >= monthStart && ls <= monthEnd) totalRentSAR += Number(l.price);
-  });
-  APARTMENTS.forEach(function(a){
-    (history[a.id]||[]).forEach(function(h){
-      var hs = new Date(h.startDate);
-      if (hs >= monthStart && hs <= monthEnd) totalRentSAR += Number(h.price);
-    });
-  });
-
-  var totalExpSAR = 0, totalExpYER = 0;
-  expenseEntries.forEach(function(e) {
-    var ed = new Date(e.date + 'T12:00:00');
-    if (ed < monthStart || ed > monthEnd) return;
-    if (e.currency === 'YER') totalExpYER += Number(e.amount); else totalExpSAR += Number(e.amount);
-  });
-  var totalIncSAR = 0, totalIncYER = 0;
-  incomeEntries.forEach(function(e) {
-    var ed = new Date(e.date + 'T12:00:00');
-    if (ed < monthStart || ed > monthEnd) return;
-    if (e.currency === 'YER') totalIncYER += Number(e.amount); else totalIncSAR += Number(e.amount);
-  });
+  var fin = computeMonthFinance(y, m);
+  var totalRentSAR = fin.totalRent, totalExpSAR = fin.totalExpSAR, totalExpYER = fin.totalExpYER;
+  var totalIncSAR = fin.totalIncSAR, totalIncYER = fin.totalIncYER; // يشمل تصفيات الكهرباء والماء
 
   var employee = Number(document.getElementById('monSalEmployee')?.value || 0);
   var empPct = Number(document.getElementById('monSalEmployeePct')?.value || 0);
@@ -5083,37 +5133,14 @@ function renderReport() {
   var m=parseInt(document.getElementById('reportMonth')?.value||new Date().getMonth()+1);
   var y=parseInt(document.getElementById('reportYear')?.value||new Date().getFullYear());
   loadExpenses();
-  var elecPrice=parseFloat(localStorage.getItem('kayan_elec_price')||1000);
-  var waterPrice=parseFloat(localStorage.getItem('kayan_water_price')||15000);
-  var monthStart=new Date(y,m-1,1), monthEnd=new Date(y,m,0,23,59,59);
-  var rentItems=[], totalRentSAR=0;
-  APARTMENTS.forEach(function(a){
-    var l=leases[a.id]; if(!l) return;
-    var ls=new Date(l.startDate);
-    if(ls>=monthStart && ls<=monthEnd){
-      rentItems.push({apt:a.number,aptId:a.id,startDate:l.startDate,name:l.tenantName,price:Number(l.price),active:true,contractNum:l.contractNum||''}); totalRentSAR+=Number(l.price);
-    }
-  });
-  APARTMENTS.forEach(function(a){
-    (history[a.id]||[]).forEach(function(h){
-      var hs=new Date(h.startDate);
-      if(hs>=monthStart && hs<=monthEnd){
-        rentItems.push({apt:a.number,aptId:a.id,startDate:h.startDate,name:h.tenantName,price:Number(h.price),active:false,contractNum:h.contractNum||''}); totalRentSAR+=Number(h.price);
-      }
-    });
-  });
+  var fin = computeMonthFinance(y, m);
+  var rentItems = fin.rentItems, totalRentSAR = fin.totalRent, totalCollected = fin.collected, totalPending = fin.pending;
   var rentListEl=document.getElementById('reportRentList'), rentTotalEl=document.getElementById('reportRentTotal');
   if(!rentListEl) return;
-  var totalCollected=0, totalPending=0;
-  rentItems.forEach(function(r){
-    var st=getPaymentStatus(r.aptId,y,m,r.startDate);
-    if(st&&st.paid) totalCollected+=r.price; else totalPending+=r.price;
-  });
   rentListEl.innerHTML = rentItems.length===0
     ? '<div style="color:#8FA3B1;padding:8px 0;">لا توجد إيجارات في هذا الشهر</div>'
     : rentItems.map(function(r){
-      var st=getPaymentStatus(r.aptId,y,m,r.startDate);
-      var isPaid=st&&st.paid;
+      var isPaid=r.paid;
       return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(61,170,112,0.1);">'
       +'<span style="color:#F0F4F8;">شقة '+r.apt+' — '+escHtml(r.name)+(r.contractNum?' <span style="font-size:10px;color:#8FA3B1;">عقد#'+escHtml(r.contractNum)+'</span>':'')+(r.active?' <span style="font-size:10px;background:rgba(61,170,112,0.2);color:#7ECFA0;padding:2px 6px;border-radius:4px;">نشط</span>':'')+'</span>'
       +'<span style="display:flex;align-items:center;gap:8px;">'
@@ -5127,47 +5154,16 @@ function renderReport() {
     + '<span style="color:#E8C96A;">⏳ المتبقي: '+totalPending.toLocaleString()+' ﷼س</span>'
     + '</div>';
   // ── كهرباء وماء هذا الشهر حسب قراءات العدادات (مع تدقيق تلقائي) ──
-  var utilItems=[], totalUtilYER=0, excludedItems=[];
-  APARTMENTS.forEach(function(a){
-    (history[a.id]||[]).forEach(function(h){
-      if(h.reason!=='إخلاء' && h.reason!=='تجديد' && h.reason!=='نقل لشقة أخرى') return;
-      var ea=new Date(h.endedAt||h.endDate);
-      if(ea<monthStart||ea>monthEnd) {
-        excludedItems.push({apt:a.number,name:h.tenantName,reason:h.reason,date:ea,usedEndedAt:!!h.endedAt});
-        return;
-      }
-      if(!h.elecMeterOut&&!h.waterMeterOut) return;
-      var elecIn=parseFloat(h.elecMeterIn||0), elecOut=parseFloat(h.elecMeterOut||0);
-      var waterIn=parseFloat(h.waterMeterIn||0), waterOut=parseFloat(h.waterMeterOut||0);
-      var elecRaw=elecOut-elecIn, waterRaw=waterOut-waterIn;
-      var bills=recordUtilBills(h,elecRaw,waterRaw);
-      var eb=bills.eb;
-      var wb=bills.wb;
-      totalUtilYER+=eb+wb;
-      utilItems.push({apt:a.number,name:h.tenantName,eb:eb,wb:wb,active:false,reason:h.reason,
-        elecFrom:elecIn,elecTo:elecOut,waterFrom:waterIn,waterTo:waterOut,
-        flagBack:(elecRaw<0||waterRaw<0), flagNoBaseline:false});
-    });
-  });
+  var utilItems = fin.utilItems, totalUtilYER = fin.totalUtilYER, excludedItems = fin.excludedUtil;
   var utilListEl=document.getElementById('reportUtilList'), utilTotalEl=document.getElementById('reportUtilTotal');
   if(utilListEl){
     utilListEl.innerHTML = utilItems.length===0
       ? '<div style="color:#8FA3B1;padding:8px 0;">لا توجد قراءات عدادات مسجّلة لهذا الشهر</div>'
-      : utilItems.map(function(r){
-        var warn = r.flagBack ? '<div style="color:#FF8A8A;font-weight:800;font-size:11px;margin-top:3px;">🔴 قراءة رجعت للخلف — تحقق من الإدخال</div>' : (r.flagNoBaseline ? '<div style="color:#E8C96A;font-weight:800;font-size:11px;margin-top:3px;">⚠️ لا توجد قراءة مرجعية سابقة — الرقم غير موثوق</div>' : '');
-        return '<div style="padding:7px 0;border-bottom:1px solid rgba(61,170,112,0.1);">'
-        +'<div style="display:flex;justify-content:space-between;align-items:center;">'
-        +'<span style="color:#F0F4F8;">شقة '+r.apt+' — '+escHtml(r.name)+(r.active?' <span style="font-size:10px;background:rgba(61,170,112,0.2);color:#7ECFA0;padding:2px 6px;border-radius:4px;">نشط</span>':(r.reason==='تجديد' ? ' <span style="font-size:10px;background:rgba(44,95,138,0.2);color:#7FB3D9;padding:2px 6px;border-radius:4px;">تجديد</span>' : ' <span style="font-size:10px;background:rgba(224,82,82,0.2);color:#FF8A8A;padding:2px 6px;border-radius:4px;">إخلاء</span>'))+'</span>'
-        +'<span style="font-weight:800;color:#E8C96A;">'+(r.eb+r.wb).toLocaleString()+' ﷼ي</span>'
-        +'</div>'
-        +'<div style="font-size:11px;color:#8FA3B1;margin-top:3px;">⚡ '+r.elecFrom+' ← '+r.elecTo+' &nbsp;|&nbsp; 💧 '+r.waterFrom+' ← '+r.waterTo+'</div>'
-        +warn
-        +'</div>';
-      }).join('');
+      : utilItems.map(utilRowHtml).join('');
   }
   if(utilTotalEl){
     var flaggedCount = utilItems.filter(function(r){return r.flagBack||r.flagNoBaseline;}).length;
-    utilTotalEl.innerHTML = 'إجمالي الكهرباء والماء: '+totalUtilYER.toLocaleString()+' ريال يمني'
+    utilTotalEl.innerHTML = 'يُضاف إلى دخل الشهر: '+totalUtilYER.toLocaleString()+' ريال يمني'
       + (flaggedCount>0 ? '<div style="font-size:12px;color:#FF8A8A;font-weight:700;margin-top:4px;">🔴 يوجد '+flaggedCount+' حالة تحتاج تحقق أعلاه</div>' : '');
   }
   var utilExclEl=document.getElementById('reportUtilExcluded');
@@ -5175,27 +5171,13 @@ function renderReport() {
     utilExclEl.innerHTML = excludedItems.length===0 ? '' :
       '<details><summary style="cursor:pointer;color:#8FA3B1;">🔍 سجلات إخلاء/تجديد أخرى موجودة لكن مستبعدة من هذا الشهر ('+excludedItems.length+') — اضغط للعرض</summary>'
       + excludedItems.map(function(x){
-        return '<div style="padding:4px 0 4px 10px;">شقة '+x.apt+' — '+escHtml(x.name)+' ('+escHtml(x.reason)+') — التاريخ المستخدم: '+x.date.toLocaleDateString('ar')+(x.usedEndedAt?' (تاريخ التنفيذ الفعلي)':' (تاريخ نهاية العقد المخطط — لا يوجد تاريخ تنفيذ فعلي مسجّل لهذا السجل)')+'</div>';
+        return '<div style="padding:4px 0 4px 10px;">شقة '+x.apt+' — '+escHtml(x.name)+' ('+escHtml(x.reason)+') — التاريخ المستخدم: '+new Date(x.date+'T12:00:00').toLocaleDateString('ar')+(x.usedEndedAt?' (تاريخ التنفيذ الفعلي)':' (تاريخ نهاية العقد المخطط — لا يوجد تاريخ تنفيذ فعلي مسجّل لهذا السجل)')+'</div>';
       }).join('')
       + '</details>';
   }
-  var monExpItems = [], monTotalExpSAR = 0, monTotalExpYER = 0;
-  expenseEntries.forEach(function(e) {
-    var ed = new Date(e.date + 'T12:00:00');
-    if (ed < monthStart || ed > monthEnd) return;
-    monExpItems.push(e);
-    if (e.currency === 'YER') monTotalExpYER += Number(e.amount); else monTotalExpSAR += Number(e.amount);
-  });
-  monExpItems.sort(function(a,b){ return new Date(a.date) - new Date(b.date); });
-
-  var monIncItems = [], monTotalIncSAR = 0, monTotalIncYER = 0;
-  incomeEntries.forEach(function(e) {
-    var ed = new Date(e.date + 'T12:00:00');
-    if (ed < monthStart || ed > monthEnd) return;
-    monIncItems.push(e);
-    if (e.currency === 'YER') monTotalIncYER += Number(e.amount); else monTotalIncSAR += Number(e.amount);
-  });
-  monIncItems.sort(function(a,b){ return new Date(a.date) - new Date(b.date); });
+  var monExpItems = fin.expItems, monTotalExpSAR = fin.totalExpSAR, monTotalExpYER = fin.totalExpYER;
+  var monIncItems = fin.incItems, monTotalIncSAR = fin.totalIncSAR, monManualIncYER = fin.totalManualIncYER;
+  var monTotalIncYER = fin.totalIncYER; // الدخل اليدوي + تصفيات الكهرباء والماء
 
   var monIncListEl = document.getElementById('monIncList'), monIncTotalEl = document.getElementById('monIncTotal');
   if (monIncListEl) {
@@ -5209,7 +5191,7 @@ function renderReport() {
             + '<span style="display:flex;align-items:center;gap:8px;"><span style="font-weight:800;color:#7ECFA0;">' + Number(e.amount).toLocaleString() + ' ' + curLbl + '</span>'
             + '<button onclick="deleteIncomeEntryUI(\'' + e.id + '\',true)" style="background:none;border:none;color:#FF8A8A;cursor:pointer;font-size:13px;">🗑️</button></span></div>';
         }).join('');
-    monIncTotalEl.innerHTML = 'إجمالي الدخل الإضافي: ' + monTotalIncSAR.toLocaleString() + ' ﷼س' + (monTotalIncYER > 0 ? ' &nbsp;+&nbsp; ' + monTotalIncYER.toLocaleString() + ' ﷼ي' : '');
+    monIncTotalEl.innerHTML = 'إجمالي الدخل الإضافي: ' + monTotalIncSAR.toLocaleString() + ' ﷼س' + (monManualIncYER > 0 ? ' &nbsp;+&nbsp; ' + monManualIncYER.toLocaleString() + ' ﷼ي' : '');
   }
 
   var monExpListEl = document.getElementById('monExpList'), monExpTotalEl = document.getElementById('monExpTotal');
@@ -5232,7 +5214,7 @@ function renderReport() {
     var netSAR = totalRentSAR + monTotalIncSAR - monTotalExpSAR;
     var mHtml = '<div style="font-size:14px;font-weight:800;color:#E8C96A;margin-bottom:10px;">📊 ملخص ' + MONTHS_AR[m-1] + ' ' + y + '</div>'
       + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">'
-      + '<div style="background:rgba(61,170,112,0.1);border-radius:8px;padding:14px;border:1px solid rgba(61,170,112,0.2);"><div style="font-size:12px;color:#8FA3B1;margin-bottom:4px;">إجمالي المُحصَّل (إيجار + دخل إضافي)</div><div style="font-size:20px;font-weight:800;color:#7ECFA0;">+ ' + (totalRentSAR + monTotalIncSAR).toLocaleString() + ' ﷼س</div></div>'
+      + '<div style="background:rgba(61,170,112,0.1);border-radius:8px;padding:14px;border:1px solid rgba(61,170,112,0.2);"><div style="font-size:12px;color:#8FA3B1;margin-bottom:4px;">الإيراد بالريال السعودي (إيجار + دخل إضافي)</div><div style="font-size:20px;font-weight:800;color:#7ECFA0;">+ ' + (totalRentSAR + monTotalIncSAR).toLocaleString() + ' ﷼س</div></div>'
       + '<div style="background:rgba(224,82,82,0.1);border-radius:8px;padding:14px;border:1px solid rgba(224,82,82,0.2);"><div style="font-size:12px;color:#8FA3B1;margin-bottom:4px;">إجمالي المصاريف (ريال سعودي)</div><div style="font-size:20px;font-weight:800;color:#FF8A8A;">- ' + monTotalExpSAR.toLocaleString() + ' ﷼س</div></div>'
       + '</div>'
       + '<div style="margin-top:14px;font-size:18px;font-weight:900;color:' + (netSAR >= 0 ? '#7ECFA0' : '#FF8A8A') + ';">صافي الشهر (ريال سعودي): ' + (netSAR >= 0 ? '+' : '') + netSAR.toLocaleString() + ' ﷼س</div>'
@@ -5263,6 +5245,7 @@ function renderReport() {
       previewEl.innerHTML = lines.length ? (lines.join('<br>') + (preNet<=0 ? ' (لا نسبة عند خسارة أو صفر)':'')) : '';
     }
 
+    mHtml += needRateHtml(yerNet, rate);
     if (totalSalaries || yerInSar) {
       if (yerInSar !== 0) {
         mHtml += '<div style="margin-top:10px;padding-top:10px;border-top:1px dashed rgba(232,160,32,0.3);font-size:13px;color:#8FA3B1;">صافي الريال اليمني: (' + monTotalIncYER.toLocaleString() + ' دخل − ' + monTotalExpYER.toLocaleString() + ' مصروف) ÷ ' + rate.toLocaleString() + ' = <span style="color:' + (yerInSar>=0?'#7ECFA0':'#FF8A8A') + ';font-weight:700;">' + (yerInSar>=0?'+':'') + yerInSar.toLocaleString(undefined,{maximumFractionDigits:0}) + ' ﷼س</span></div>';
@@ -5274,23 +5257,15 @@ function renderReport() {
       }
       mHtml += '<div style="margin-top:8px;font-size:18px;font-weight:900;color:' + (trueNet>=0?'#7ECFA0':'#FF8A8A') + ';">✅ صافي الربح الحقيقي (موحّد بالريال السعودي): ' + (trueNet>=0?'+':'') + trueNet.toLocaleString(undefined,{maximumFractionDigits:0}) + ' ﷼س</div>';
     }
+    var closedRec = periodClosures.find(function(c) { return c.fromDate === fin.from && c.toDate === fin.to; });
+    if (closedRec) mHtml += '<div style="margin-top:12px;padding:10px 12px;border-radius:8px;background:rgba(44,95,138,0.18);font-size:12px;line-height:1.8;color:#7FB3D9;">🔒 الشهر مقفل. المحفوظ في الإقفال: إيجار ' + Number(closedRec.totalRent).toLocaleString() + ' ﷼س، وصافي ' + Number(closedRec.netProfit).toLocaleString(undefined,{maximumFractionDigits:0}) + ' ﷼س. الأرقام أعلاه حساب جديد من البيانات الحالية ولا تغيّر الإقفال.</div>';
     monSummaryEl.innerHTML = mHtml;
   }
   renderRevExpChart(y, m);
 }
 
 // ── مخطط الإيراد مقابل المصروف لآخر 6 أشهر ──
-function calcMonthRentTotal(y, m) {
-  var monthStart=new Date(y,m-1,1), monthEnd=new Date(y,m,0,23,59,59), total=0;
-  APARTMENTS.forEach(function(a){
-    var l=leases[a.id];
-    if(l && new Date(l.startDate)<=monthEnd && new Date(l.endDate)>=monthStart) total+=Number(l.price)||0;
-    (history[a.id]||[]).forEach(function(h){
-      if(new Date(h.startDate)<=monthEnd && new Date(h.endDate)>=monthStart) total+=Number(h.price)||0;
-    });
-  });
-  return total;
-}
+function calcMonthRentTotal(y, m) { return computeMonthFinance(y, m).totalRent; }
 function renderRevExpChart(currentY, currentM) {
   var canvas = document.getElementById('revExpChart');
   if (!canvas) return;
@@ -5299,8 +5274,10 @@ function renderRevExpChart(currentY, currentM) {
   for (var i = 5; i >= 0; i--) {
     var mm = currentM - i, yy = currentY;
     while (mm <= 0) { mm += 12; yy -= 1; }
-    var exp = JSON.parse(localStorage.getItem('kayan_exp_'+yy+'_'+mm) || '{"sar":0,"yer":0}');
-    months.push({ y: yy, m: mm, label: MONTHS_AR[mm-1], rev: calcMonthRentTotal(yy, mm), exp: parseFloat(exp.sar)||0 });
+    var f = computeMonthFinance(yy, mm), rate = rateForMonth(yy, mm);
+    var toSar = function(v) { return rate > 0 ? v / rate : 0; };
+    months.push({ y: yy, m: mm, label: MONTHS_AR[mm-1],
+      rev: f.totalRent + f.totalIncSAR + toSar(f.totalIncYER), exp: f.totalExpSAR + toSar(f.totalExpYER) });
   }
 
   // رسم بدقة الشاشة الفعلية (devicePixelRatio) لتفادي التمويه على الشاشات عالية الدقة
@@ -5349,7 +5326,7 @@ function renderRevExpChart(currentY, currentM) {
   var legend = document.getElementById('revExpLegend');
   if (legend) {
     legend.innerHTML =
-      '<span style="display:flex;align-items:center;gap:6px;color:#7ECFA0"><span style="width:12px;height:12px;background:#3DAA70;border-radius:3px;display:inline-block"></span>الإيراد</span>' +
+      '<span style="display:flex;align-items:center;gap:6px;color:#7ECFA0"><span style="width:12px;height:12px;background:#3DAA70;border-radius:3px;display:inline-block"></span>الدخل (إيجار + كهرباء وماء + إضافي)</span>' +
       '<span style="display:flex;align-items:center;gap:6px;color:#FF8A8A"><span style="width:12px;height:12px;background:#E05252;border-radius:3px;display:inline-block"></span>المصروف</span>';
   }
 }
@@ -5359,17 +5336,11 @@ function buildReportHTML() {
   var y = parseInt(document.getElementById('reportYear')?.value  || new Date().getFullYear());
   var MONTHS_AR2 = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
   var monthName = MONTHS_AR2[m-1];
-  var elecPrice  = parseFloat(localStorage.getItem('kayan_elec_price')  || 1000);
-  var waterPrice = parseFloat(localStorage.getItem('kayan_water_price') || 15000);
-  var monthStart = new Date(y,m-1,1), monthEnd = new Date(y,m,0,23,59,59);
-  var rentItems=[], totalRentSAR=0;
-  APARTMENTS.forEach(function(a){ var l=leases[a.id]; if(!l) return; var ls=new Date(l.startDate); if(ls>=monthStart&&ls<=monthEnd){ var st=getPaymentStatus(a.id,y,m,l.startDate); rentItems.push({apt:a.number,name:l.tenantName,price:Number(l.price),paid:!!(st&&st.paid)}); totalRentSAR+=Number(l.price); } });
-  APARTMENTS.forEach(function(a){ (history[a.id]||[]).forEach(function(h){ var hs=new Date(h.startDate); if(hs>=monthStart&&hs<=monthEnd){ var st=getPaymentStatus(a.id,y,m,h.startDate); rentItems.push({apt:a.number,name:h.tenantName,price:Number(h.price),paid:!!(st&&st.paid)}); totalRentSAR+=Number(h.price); } }); });
-  var utilItems=[], totalUtilYER=0;
-  APARTMENTS.forEach(function(a){ (history[a.id]||[]).forEach(function(h){ if(h.reason!=='إخلاء' && h.reason!=='تجديد' && h.reason!=='نقل لشقة أخرى') return; var ea=new Date(h.endedAt||h.endDate); if(ea<monthStart||ea>monthEnd) return; if(!h.elecMeterOut&&!h.waterMeterOut) return; var bl=recordUtilBills(h,parseFloat(h.elecMeterOut||0)-parseFloat(h.elecMeterIn||0),parseFloat(h.waterMeterOut||0)-parseFloat(h.waterMeterIn||0)); var eb=bl.eb; var wb=bl.wb; totalUtilYER+=eb+wb; utilItems.push({apt:a.number,name:h.tenantName,eb:eb,wb:wb,active:false}); }); });
-  var expSAR=parseFloat(document.getElementById('expSAR')?.value||0);
-  var expYER=parseFloat(document.getElementById('expYER')?.value||0);
-  var netSAR=totalRentSAR-expSAR, netYER=totalUtilYER-expYER;
+  var fin = computeMonthFinance(y, m);
+  var rentItems = fin.rentItems, totalRentSAR = fin.totalRent;
+  var utilItems = fin.utilItems, totalUtilYER = fin.totalUtilYER;
+  var expSAR = fin.totalExpSAR, expYER = fin.totalExpYER;
+  var netSAR = fin.netSAR, netYER = fin.totalIncYER - expYER;
   var html = '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>تقرير '+monthName+' '+y+'</title>'
     + '<style>body{font-family:Arial,sans-serif;direction:rtl;color:#111;padding:20mm 15mm;font-size:13px;}'
     + 'h1{color:#1B3A5C;font-size:20px;margin:0 0 4px;}'
@@ -5395,9 +5366,11 @@ function buildReportHTML() {
     + '</div>'
     + '<div class="section">إيرادات الكهرباء والماء (ريال يمني)</div>'
     + '<table><thead><tr><th>الشقة</th><th>المستأجر</th><th>كهرباء</th><th>ماء</th><th>الإجمالي</th><th>الحالة</th></tr></thead><tbody>'
-    + (utilItems.length===0 ? '<tr><td colspan="6" style="text-align:center;color:#888;">لا توجد إيرادات</td></tr>' : utilItems.map(function(r){ return '<tr><td>شقة '+r.apt+'</td><td>'+escHtml(r.name)+'</td><td>'+r.eb.toLocaleString()+'</td><td>'+r.wb.toLocaleString()+'</td><td>'+( r.eb+r.wb).toLocaleString()+' ﷼ي</td><td>'+(r.active?'نشط - شهري':'إخلاء')+'</td></tr>'; }).join(''))
+    + (utilItems.length===0 ? '<tr><td colspan="6" style="text-align:center;color:#888;">لا توجد إيرادات</td></tr>' : utilItems.map(function(r){ return '<tr><td>شقة '+r.apt+'</td><td>'+escHtml(r.name)+'</td><td>'+r.eb.toLocaleString()+'</td><td>'+r.wb.toLocaleString()+'</td><td>'+r.counted.toLocaleString()+' ﷼ي</td><td>'+escHtml(r.reason)+((r.manualElec||r.manualWater)?' (ضمن الدخل الإضافي)':'')+'</td></tr>'; }).join(''))
     + '</tbody></table>'
     + '<div class="total">الإجمالي: '+totalUtilYER.toLocaleString()+' ريال يمني</div>'
+    + (fin.incItems.length ? '<div class="section">دخل إضافي</div><table><thead><tr><th>البيان</th><th>المبلغ</th></tr></thead><tbody>'
+      + fin.incItems.map(function(e){ return '<tr><td>'+escHtml(e.note||'دخل إضافي')+'</td><td>'+Number(e.amount).toLocaleString()+' '+(e.currency==='YER'?'﷼ي':'﷼س')+'</td></tr>'; }).join('') + '</tbody></table>' : '')
     + '<div class="section">المصاريف</div>'
     + '<table><thead><tr><th>البيان</th><th>المبلغ</th></tr></thead><tbody>'
     + '<tr><td>مصاريف بالريال السعودي</td><td>'+expSAR.toLocaleString()+' ﷼س</td></tr>'

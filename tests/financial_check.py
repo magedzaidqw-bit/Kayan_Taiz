@@ -57,8 +57,8 @@ async def main():
         await pg.evaluate("localStorage.setItem('kayan_access_token','a');localStorage.setItem('kayan_user_email','kayan241461@gmail.com')")
         await pg.reload(); await pg.wait_for_timeout(2500)
 
-        # 1) إجمالي إيجار شهر (يتقاطع مع الشهر): نوفمبر = 1000 + 500 + 700(ينتهي 30 نوفمبر) = 2200
-        check('calcMonthRentTotal نوفمبر', await pg.evaluate("calcMonthRentTotal(2026,11)"), 2200)
+        # 1) إيجار الشهر = العقود التي بدأت فيه فقط، والعقد لا يتكرر في شهرين: نوفمبر = 1000 + 500 = 1500
+        check('calcMonthRentTotal نوفمبر', await pg.evaluate("calcMonthRentTotal(2026,11)"), 1500)
 
         # 2) تسوية الكهرباء والماء عند الإخلاء
         # كهرباء: (150-100-10 مجاني)=40 × 2 = 80 ؛ ماء: (15-10-2 مجاني)=3 × 3 = 9
