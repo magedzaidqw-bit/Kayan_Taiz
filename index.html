@@ -2640,9 +2640,19 @@ function proratedRent(l, now) {
   if (!(planned > 0) || used >= planned || now >= new Date(l.endDate)) return { price: agreed, days: used };
   return { price: Math.min(agreed, Math.round(agreed / planned * used)), days: used };
 }
-// سياسة الإخلاء المبكر: العقد الأول لا يُرد منه شيء، والعقد المجدَّد يُرد فرق أيامه الباقية
+// عدد أشهر العقد التي بدأت قبل يوم الخروج (الشهر الأول محسوب دائماً). بداية الشهر 31 تصير آخر يوم في الشهر الأقصر
+function monthsStarted(startYMD, n, ymd) {
+  var y = Number(startYMD.slice(0, 4)), m = Number(startYMD.slice(5, 7)) - 1, d = Number(startYMD.slice(8, 10)), k = 1;
+  while (k < n && localYMD(new Date(y, m + k, Math.min(d, new Date(y, m + k + 1, 0).getDate()))) < ymd) k++;
+  return k;
+}
+// سياسة الإخلاء المبكر: المجدَّد يُرد فرق أيامه الباقية. والعقد الأول لا يُرد منه الشهر الذي بدأ، وتُرد الأشهر المدفوعة التي لم تبدأ
 function vacateRent(l, now) {
-  return l.isRenewal ? proratedRent(l, now) : { price: Number(l.price) || 0, days: proratedRent(l, now).days };
+  if (l.isRenewal) return proratedRent(l, now);
+  var agreed = Number(l.price) || 0, days = proratedRent(l, now).days;
+  var n = /^\d+$/.test(String(l.months || '')) ? parseInt(l.months) : 1;
+  if (n < 2 || now >= new Date(l.endDate)) return { price: agreed, days: days };
+  return { price: Math.round(agreed / n * monthsStarted(toYMD(l.startDate), n, localYMD(now))), days: days };
 }
 function addDays(dateStr, n) {
   var d = new Date(dateStr);
@@ -2879,7 +2889,7 @@ function vacate(aptId) {
 function vacateRentHtml(l) {
   var agreed = Number(l.price) || 0, v = vacateRent(l, new Date());
   var note = v.price < agreed
-    ? 'عقد مجدَّد أُخلي بعد ' + v.days + ' يوم: يُرد للنزيل ' + (agreed - v.price).toLocaleString() + ' ريال.'
+    ? (l.isRenewal ? 'عقد مجدَّد أُخلي بعد ' + v.days + ' يوم: يُرد للنزيل ' : 'الأشهر المدفوعة التي لم تبدأ تُرد للنزيل: ') + (agreed - v.price).toLocaleString() + ' ريال.'
     : (!l.isRenewal && new Date() < new Date(l.endDate) ? 'العقد الأول: لا يُرد فرق الإيجار عند الإخلاء المبكر.' : 'لا فرق مستحق للرد.');
   return '<div style="padding:14px;background:rgba(201,168,76,0.07);border:1px solid rgba(201,168,76,0.25);border-radius:10px;margin-bottom:14px;">'
     + '<div style="font-weight:800;color:#E8C96A;margin-bottom:8px;font-size:13px;">🏠 الإيجار النهائي (ريال سعودي)</div>'

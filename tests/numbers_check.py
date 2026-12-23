@@ -115,6 +115,15 @@ async def main():
         check('إخلاء: المجدَّد يُحسب بالأيام الفعلية', await leave(2), ('250', 250))
         check('إخلاء: رسالة التأكيد تذكر المبلغ المردود', any('500' in m for m in DLG), True)
         check('النقل: لا يزيد عن المتفق عليه', await pg.evaluate("[proratedRent({price:1100,startDate:'2026-12-01',endDate:'2027-01-01'},new Date('2026-12-29')).price<=1100, proratedRent({price:1100,startDate:'2026-12-08',endDate:'2027-01-08'},new Date('2026-12-22')).price]"), [True, 513])
+        # عقد أول لشهرين مدفوع مقدماً (1400): الشهر الذي بدأ لا يُرد، والذي لم يبدأ يُرد
+        vr = "([p,d])=>vacateRent({price:1400,startDate:'2026-11-25',endDate:'2027-01-25',months:'2',...p},new Date(d+'T09:00:00')).price"
+        check('إخلاء عقد شهرين: داخل الأول / نهايته / بعد بدء الثاني / نهاية المدة',
+              [await pg.evaluate(vr, [{}, d]) for d in ('2026-12-05', '2026-12-25', '2026-12-26', '2027-01-25')], [700, 700, 1400, 1400])
+        check('إخلاء عقد 3 أشهر يبدأ يوم 31', [await pg.evaluate(vr, [{'price': 2100, 'months': '3', 'startDate': '2026-12-31', 'endDate': '2027-03-31'}, d]) for d in ('2027-01-31', '2027-02-28', '2027-03-01')], [700, 1400, 2100])
+        check('إخلاء عقد شهر أو أيام: لا يُرد', [await pg.evaluate(vr, [{'months': m, 'endDate': '2026-12-25'}, '2026-12-05']) for m in ('1', '20d')], [1400, 1400])
+        await pg.evaluate("leases[4]={...leases[4],startDate:'2026-11-25',endDate:'2027-01-25',price:1400,rentedAt:'2026-11-25T06:00:00Z'}")
+        check('إخلاء عقد شهرين: النافذة والسجل المحفوظ', await leave(4), ('700', 700))
+        check('إخلاء عقد شهرين: رسالة التأكيد تذكر 700', any('700' in m for m in DLG), True)
         check('لا أخطاء في الصفحة', errs, [])
         await br.close()
     srv.shutdown(); print('\n%s' % ('كل الفحوص نجحت' if not FAILS else 'فشل: ' + ', '.join(FAILS))); sys.exit(1 if FAILS else 0)
