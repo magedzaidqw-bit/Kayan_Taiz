@@ -53,7 +53,10 @@ async def main():
         br = await p.chromium.launch()
         ctx = await br.new_context(service_workers='block', timezone_id='Asia/Kuwait'); await ctx.route('**/*', route)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
-        async def ond(d): DLG.append(d.message); await d.accept()
+        REFUSE = []
+        async def ond(d):
+            DLG.append(d.message)
+            await (d.dismiss() if any(x in d.message for x in REFUSE) else d.accept())
         pg.on('dialog', lambda d: asyncio.ensure_future(ond(d)))
         await pg.clock.set_fixed_time('2026-12-23T08:00:00Z')
         await pg.goto(BASE + 'index.html')
@@ -79,6 +82,17 @@ async def main():
         check('الإقفال يشمل الكهرباء والماء', await pg.evaluate("(()=>{const c=periodClosures[periodClosures.length-1];return [c.totalRent,c.totalIncYER,Math.round(c.netProfit*100)/100]})()"), [1850, 17000, 1831.46])
         await pg.evaluate("reportMonth.value=12;reportYear.value=2026;monExRate.value='';renderReport()")
         check('تنبيه عند غياب سعر الصرف، وإشارة للشهر المقفل', await pg.evaluate("[monReportSummary.innerText.includes('أدخل سعر الصرف'),monReportSummary.innerText.includes('الشهر مقفل')]"), [True, True])
+
+        # ── تنبيه إقفال شهر بلا مصاريف (أكتوبر بلا مصاريف في البيانات الوهمية) ──
+        check('إقفال: لا تنبيه عند وجود مصاريف', any('لا توجد أي مصاريف' in m for m in DLG), False)
+        n = await pg.evaluate("periodClosures.length"); REFUSE.append('لا توجد أي مصاريف'); DLG.clear()
+        await pg.evaluate("async()=>{reportMonth.value=10;reportYear.value=2026;await closeAndArchiveMonth()}")
+        check('إقفال: تنبيه بلا مصاريف، والرفض يمنع الإقفال', [any('أكتوبر 2026' in m for m in DLG), await pg.evaluate("periodClosures.length") - n], [True, 0])
+        await pg.evaluate("async()=>{customFrom.value='2026-10-01';customTo.value='2026-10-31';await closeAndArchivePeriod()}")
+        check('إقفال الفترة: الرفض يمنع الإقفال', await pg.evaluate("periodClosures.length") - n, 0)
+        REFUSE.clear(); await pg.evaluate("async()=>{await closeAndArchiveMonth()}")
+        check('إقفال: القبول يكمل الإقفال', await pg.evaluate("periodClosures.length") - n, 1)
+        check('العقد: بند الاسترداد يفرّق بين الأول والمجدَّد', await pg.evaluate("(()=>{const h=getContractHTML(1);return [h.includes('مدة العقد الأول غير قابل للاسترداد'),h.includes('فيُردّ إليه إيجار الأيام الباقية'),h.includes('في جميع الأحوال')]})()"), [True, True, False])
 
         # ── التسعير: القيمة × عدد الأشهر ──
         async def renew(m): return await pg.evaluate("m=>{openRenewModal(1);f_months.value=m;updateEnd();const v=f_price.value;closeModal();return v}", m)
