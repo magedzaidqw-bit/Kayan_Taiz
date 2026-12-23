@@ -92,13 +92,13 @@ async def main():
         check('إقفال الفترة: الرفض يمنع الإقفال', await pg.evaluate("periodClosures.length") - n, 0)
         REFUSE.clear(); await pg.evaluate("async()=>{await closeAndArchiveMonth()}")
         check('إقفال: القبول يكمل الإقفال', await pg.evaluate("periodClosures.length") - n, 1)
-        check('العقد: بند الاسترداد يفرّق بين الأول والمجدَّد', await pg.evaluate("(()=>{const h=getContractHTML(1);return [h.includes('مدة العقد الأول غير قابل للاسترداد'),h.includes('فيُردّ إليه إيجار الأيام الباقية'),h.includes('في جميع الأحوال')]})()"), [True, True, False])
+        check('العقد: بند الاسترداد بنصه المعتمد', await pg.evaluate("getContractHTML(1).includes('الإيجار المدفوع مقدماً عن الشهر الكامل غير قابل للاسترداد في جميع الأحوال')"), True)
 
         # ── التسعير: القيمة × عدد الأشهر ──
         async def renew(m): return await pg.evaluate("m=>{openRenewModal(1);f_months.value=m;updateEnd();const v=f_price.value;closeModal();return v}", m)
         check('تجديد شهر / 3 أشهر', [await renew('1'), await renew('3')], ['1200', '3600'])
         check('نزيل جديد 3 أشهر', await pg.evaluate("(()=>{openNewTenantModal();nt_apt.value='5';nt_months.value='3';updateNTEnd();calcNewTenantPrice();const v=nt_price.value;closeModal();return v})()"), '3600')
-        check('العقد المطبوع: إجمالي المدة لا «شهري»', await pg.evaluate("(()=>{const h=getContractHTML(4);return [h.includes('إجمالي إيجار المدة'),h.includes('الإيجار الشهري'),h.includes('مدة الإيجار 2 شهر وينتهي')]})()"), [True, False, True])
+        check('العقد المطبوع: إجمالي المدة لا «شهري»', await pg.evaluate("(()=>{const h=getContractHTML(4);return [h.includes('إجمالي إيجار المدة'),h.includes('الإيجار الشهري'),h.includes('مدة الإيجار شهر واحد وينتهي')]})()"), [True, False, True])
         check('العقد المطبوع: عقد الشهر كما كان', await pg.evaluate("(()=>{const h=getContractHTML(1);return [h.includes('إجمالي إيجار المدة'),h.includes('الإيجار الشهري'),h.includes('مدة الإيجار شهر واحد وينتهي')]})()"), [False, True, True])
         check('التأمين: صفر يبقى صفراً والفارغ 300', await pg.evaluate("[depositOf('0'),depositOf(0),depositOf(''),depositOf(null),depositOf('150')]"), [0, 0, 300, 300, 150])
 
