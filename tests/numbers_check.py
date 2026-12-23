@@ -63,23 +63,23 @@ async def main():
         await pg.evaluate("localStorage.setItem('kayan_access_token','a');localStorage.setItem('kayan_user_email','kayan241461@gmail.com')")
         await pg.reload(); await pg.wait_for_function("Object.keys(leases).length===3 && periodClosures.length===1"); await pg.wait_for_timeout(300)
 
-        # ── إيراد ديسمبر واحد في كل مكان: 1100 + 750 = 1850 ──
-        check('الإيراد: بطاقة لوحة التحكم', await pg.evaluate("statsContainer.innerText.includes('1,850')"), True)
-        check('الإيراد: ملخص اللوحة (إجمالي، مسدد، غير مسدد)', await pg.evaluate("['1,850','1,100','750'].every(x=>monthlySummary.innerText.includes(x))"), True)
+        # ── إيراد ديسمبر واحد في كل مكان: 1100 + 750 + 1200 (الشهر الثاني من عقد شقة 4) = 3050 ──
+        check('الإيراد: بطاقة لوحة التحكم', await pg.evaluate("statsContainer.innerText.includes('3,050')"), True)
+        check('الإيراد: ملخص اللوحة (إجمالي، مسدد، غير مسدد)', await pg.evaluate("['3,050','1,100','1,950'].every(x=>monthlySummary.innerText.includes(x))"), True)
         await pg.evaluate("switchTab('reports'); initReport(); reportMonth.value=12; reportYear.value=2026; monExRate.value=410; renderReport(); customFrom.value='2026-12-01'; customTo.value='2026-12-31'; renderCustomReport()")
-        check('الإيراد: التقرير الشهري', await pg.evaluate("reportRentTotal.innerText.includes('1,850')"), True)
-        check('الإيراد: الفترة المخصصة تطابقه ولا تعد الدفعة اليتيمة', await pg.evaluate("computeCustomReportData().totalRent"), 1850)
-        check('الإيراد: دالة المخطط', await pg.evaluate("calcMonthRentTotal(2026,12)"), 1850)
-        check('الإيراد: عقد الشهرين يُحسب في شهر بدايته فقط', await pg.evaluate("calcMonthRentTotal(2026,11)"), 2400 + 1200 + 800 + 900)
-        check('الإيراد: التقرير المطبوع', await pg.evaluate("buildReportHTML().html.includes('الإجمالي: 1,850')"), True)
+        check('الإيراد: التقرير الشهري', await pg.evaluate("reportRentTotal.innerText.includes('3,050')"), True)
+        check('الإيراد: الفترة المخصصة تطابقه ولا تعد الدفعة اليتيمة', await pg.evaluate("computeCustomReportData().totalRent"), 3050)
+        check('الإيراد: دالة المخطط', await pg.evaluate("calcMonthRentTotal(2026,12)"), 3050)
+        check('الإيراد: عقد الشهرين يُحسب كل شهر بشهره', await pg.evaluate("calcMonthRentTotal(2026,11)"), 1200 + 1200 + 800 + 900)
+        check('الإيراد: التقرير المطبوع', await pg.evaluate("buildReportHTML().html.includes('الإجمالي: 3,050')"), True)
 
         # ── الكهرباء والماء: 8000 (شقة 1) + 9000 يدوي (شقة 2، يحل محل 8000) = 17000 ──
         check('كهرباء وماء: بلا تكرار مع الإدخال اليدوي', await pg.evaluate("(()=>{const f=computeMonthFinance(2026,12);return [f.totalUtilYER,f.totalManualIncYER,f.totalIncYER]})()"), [8000, 9000, 17000])
         check('كهرباء وماء: سجل بلا قراءة دخول يُنبَّه عليه ولا يُحسب', await pg.evaluate("computeMonthFinance(2026,12).utilItems.filter(u=>u.flagNoBaseline).map(u=>u.counted)"), [0])
-        check('لوحة التحكم: تصفيات الشهر', await pg.evaluate("monthlySummary.innerText.includes('16,000')"), True)
-        # الصافي: 1850-50 + (17000-4100)/410 = 1800+31.46 = 1831.46
+        check('لوحة التحكم: تصفيات الشهر', await pg.evaluate("monthlySummary.innerText.includes('17,000')"), True)
+        # الصافي: 3050-50 + (17000-4100)/410 = 3000+31.46 = 3031.46
         await pg.evaluate("async()=>{monSalEmployee.value=0;monSalEmployeePct.value=0;monSalManagerBase.value=0;monSalManagerPct.value=0;await closeAndArchiveMonth()}")
-        check('الإقفال يشمل الكهرباء والماء', await pg.evaluate("(()=>{const c=periodClosures[periodClosures.length-1];return [c.totalRent,c.totalIncYER,Math.round(c.netProfit*100)/100]})()"), [1850, 17000, 1831.46])
+        check('الإقفال يشمل الكهرباء والماء', await pg.evaluate("(()=>{const c=periodClosures[periodClosures.length-1];return [c.totalRent,c.totalIncYER,Math.round(c.netProfit*100)/100]})()"), [3050, 17000, 3031.46])
         await pg.evaluate("reportMonth.value=12;reportYear.value=2026;monExRate.value='';renderReport()")
         check('تنبيه عند غياب سعر الصرف، وإشارة للشهر المقفل', await pg.evaluate("[monReportSummary.innerText.includes('أدخل سعر الصرف'),monReportSummary.innerText.includes('الشهر مقفل')]"), [True, True])
 
@@ -113,8 +113,35 @@ async def main():
         check('إخلاء: العقد الأول لا يُرد منه شيء', await leave(1), ('1100', 1100))
         # المجدَّد: 750 ÷ 30 × 10 أيام = 250 (من السعر المتفق عليه لا سعر القائمة)
         check('إخلاء: المجدَّد يُحسب بالأيام الفعلية', await leave(2), ('250', 250))
-        check('إخلاء: رسالة التأكيد تذكر المبلغ المردود', any('500' in m for m in DLG), True)
+        check('إخلاء: رسالة التأكيد تذكر الباقي على النزيل (لا سداد مسجّل)', any('باقٍ على النزيل: 250' in m for m in DLG), True)
         check('النقل: لا يزيد عن المتفق عليه', await pg.evaluate("[proratedRent({price:1100,startDate:'2026-12-01',endDate:'2027-01-01'},new Date('2026-12-29')).price<=1100, proratedRent({price:1100,startDate:'2026-12-08',endDate:'2027-01-08'},new Date('2026-12-22')).price]"), [True, 513])
+        # ── التحصيل شهراً بشهر: شقة 4 عقد شهرين 2400 من 20/11 ──
+        st = "(()=>[isCurrentPaid(4,leases[4]),currentInstallment(4,leases[4]).no,computeMonthFinance(2026,11).collected-C,computeMonthFinance(2026,12).totalRent-D])()"
+        await pg.evaluate("window.C=computeMonthFinance(2026,11).collected;window.D=computeMonthFinance(2026,12).totalRent")
+        check('أقساط: أقدم شهر غير مسدد يظهر أولاً', await pg.evaluate(st), [False, 1, 0, 0])
+        check('أقساط: النافذة تقترح إيجار الشهر لا المدة', await pg.evaluate("(()=>{openPaymentModal(4,2026,11,2400,'2026-11-20');return [pm_amount.value,pm_date.value]})()"), ['1200', '2026-11-20'])
+        await pg.evaluate("confirmPaymentModal(4,2026,11,'2026-11-20')")
+        check('أقساط: سداد الشهر الأول لا يعني سداد الثاني', await pg.evaluate(st), [False, 2, 1200, 0])
+        await pg.evaluate("async()=>{openPaymentModal(4,2026,12,2400,'2026-11-20');await confirmPaymentModal(4,2026,12,'2026-11-20')}")
+        check('أقساط: سداد الشهرين بسجلين', await pg.evaluate("[isCurrentPaid(4,leases[4]),leasePayments(4,'2026-11-20').map(p=>p.amount)]"), [True, [1200, 1200]])
+        check('أقساط: دفع المدة كلها مقدماً يُحسب في شهر البداية', await pg.evaluate("(()=>{const o=payments;payments={'4_2026_11_2026-11-20':{paid:true,amount:2400}};const r=leaseInstallments(4,leases[4]).map(x=>[x.m,x.amount]);const p=isCurrentPaid(4,leases[4]);payments=o;return [r,p]})()"), [[[11, 2400]], True])
+        check('أقساط: يوم 31 وكسور القسمة', await pg.evaluate("leaseInstallments(8,{startDate:'2026-12-31',endDate:'2027-03-31',months:'3',price:1000}).map(x=>[x.date,x.amount])"), [['2026-12-31', 333], ['2027-01-31', 333], ['2027-02-28', 334]])
+        check('أقساط: خروج مبكر يحافظ على المجموع', await pg.evaluate("leaseInstallments(8,{startDate:'2026-09-01',endDate:'2026-12-01',endedAt:'2026-10-10T09:00:00Z',reason:'إخلاء',months:'3',price:2400}).map(x=>[x.m,x.amount])"), [[9, 1200], [10, 1200]])
+        check('إخلاء مبكر من عقد 3 أشهر: الأشهر التي بدأت فقط', await pg.evaluate("vacateRent(8,{startDate:'2026-11-01',endDate:'2027-02-01',months:'3',price:3600},new Date('2026-12-10')).price"), 2400)
+
+        # ── قراءة العداد الشهرية: (200-100-10)×100 = 9000 و(20-10-2)×1000 = 8000 ──
+        fill = "async(e)=>{openMeterModal(4,2026,12);mr_eprice.value=100;mr_wprice.value=1000;mr_elec.value=e;mr_water.value=20;if(e!==200){mr_eamt.value='';mr_eamt.dataset.manual=''}calcMeterReadingCost(4);await saveMeterReadingFromModal(4)}"
+        mine = "incomeEntries.filter(i=>i.id.startsWith('mr_4_')).map(i=>i.amount)"
+        u0 = await pg.evaluate("computeMonthFinance(2026,12).totalIncYER")
+        await pg.evaluate(fill, 200)
+        check('قراءة شهرية: تدخل في دخل الشهر', [await pg.evaluate(mine), await pg.evaluate("computeMonthFinance(2026,12).totalIncYER") - u0], [[9000, 8000], 17000])
+        await pg.evaluate(fill, 210)
+        check('قراءة شهرية: إعادة الحفظ تعدّل ولا تكرر', sorted(await pg.evaluate(mine)), [8000, 10000])
+        check('قراءة شهرية: التصفية تبدأ من آخر قراءة', await pg.evaluate("(()=>{const r=getLeaseLatestReading(4);return [r.elec,r.water]})()"), [210, 20])
+        check('قراءة شهرية: قراءة أقدم من التجديد لا تُستعمل', await pg.evaluate("(()=>{const o=leases[4];leases[4]={...o,elecMeterIn:'260',waterMeterIn:'25',rentedAt:'2026-12-24T06:00:00Z'};const r=getLeaseLatestReading(4),b=getMeterBaseline(4,2027,1);leases[4]=o;return [r?r.elec:260,b.elec]})()"), [260, 260])
+        u1 = await pg.evaluate("computeMonthFinance(2026,12).totalIncYER")
+        await pg.evaluate("async()=>{vacate(4);vc_eprice.value=100;vc_wprice.value=1000;vc_elec.value=230;vc_water.value=20;calcVacateCost(4);await confirmVacate(4)}")
+        check('قراءة شهرية: الإخلاء بعدها يضيف الباقي فقط', await pg.evaluate("computeMonthFinance(2026,12).totalIncYER") - u1, 1000)
         check('لا أخطاء في الصفحة', errs, [])
         await br.close()
     srv.shutdown(); print('\n%s' % ('كل الفحوص نجحت' if not FAILS else 'فشل: ' + ', '.join(FAILS))); sys.exit(1 if FAILS else 0)

@@ -456,7 +456,7 @@ window.sentryOnLoad = function () {
           <select id="reportYear"  onchange="renderReport()" style="padding:8px 12px;border:1px solid rgba(201,168,76,0.3);border-radius:8px;background:rgba(255,255,255,0.04);color:#F0F4F8;font-family:inherit;font-size:13px;outline:none;"></select>
         </div>
       </div>
-      <div style="font-size:12px;color:#8FA3B1;margin-bottom:14px;">كل نزيل يُنسب لشهر دخوله الفعلي فقط (ما يتكرر عند التجديد). للاستفسار عن فترة مرنة (سنة، عدة شهور) استخدم "التقرير المالي (فترة مخصصة)".</div>
+      <div style="font-size:12px;color:#8FA3B1;margin-bottom:14px;">عقد الشهر أو الأيام يُحسب في شهر بدايته، والعقد الطويل يُحسب كل شهر بشهره. للاستفسار عن فترة مرنة (سنة، عدة شهور) استخدم "التقرير المالي (فترة مخصصة)".</div>
 
       <div style="background:rgba(61,170,112,0.08);border:1px solid rgba(61,170,112,0.25);border-radius:12px;padding:18px;margin-bottom:14px;">
         <div style="font-weight:800;color:#7ECFA0;font-size:14px;margin-bottom:12px;">🏠 إيجارات هذا الشهر</div>
@@ -466,7 +466,7 @@ window.sentryOnLoad = function () {
 
       <div style="background:rgba(61,170,112,0.08);border:1px solid rgba(61,170,112,0.25);border-radius:12px;padding:18px;margin-bottom:14px;">
         <div style="font-weight:800;color:#7ECFA0;font-size:14px;margin-bottom:12px;">🔌 كهرباء وماء هذا الشهر (حسب قراءات العدادات)</div>
-        <div style="font-size:11px;color:#8FA3B1;margin-bottom:10px;">يُحسب فقط عند التصفية الفعلية (يوم الإخلاء أو يوم تجديد العقد) — النزلاء اللي لسه ساكنين بنفس العقد الحالي ما تُحتسب فواتيرهم إلا عند الخروج أو التجديد القادم.</div>
+        <div style="font-size:11px;color:#8FA3B1;margin-bottom:10px;">هنا تصفيات الإخلاء والتجديد. أما ما يُحصَّل بقراءة شهرية فيظهر في الدخل الإضافي، ولا يُحسب مرة ثانية عند التصفية.</div>
         <div id="reportUtilList" style="font-size:13px;"></div>
         <div style="border-top:1px solid rgba(61,170,112,0.25);margin-top:10px;padding-top:10px;font-weight:800;color:#7ECFA0;font-size:15px;" id="reportUtilTotal"></div>
         <div id="reportUtilExcluded" style="font-size:11px;color:#8FA3B1;margin-top:10px;"></div>
@@ -539,7 +539,7 @@ window.sentryOnLoad = function () {
       <!-- ══ تقرير الفترة المخصصة — نفس تعريف التقرير الشهري: حسب تاريخ بداية العقد ══ -->
       <div id="customReportBlock">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
-          <div class="history-title" style="margin-bottom:0">🗓️ تقرير فترة مخصصة (حسب تاريخ بداية العقد)</div>
+          <div class="history-title" style="margin-bottom:0">🗓️ تقرير فترة مخصصة (حسب تاريخ الاستحقاق)</div>
           <button id="ownerCleanupBtn" onclick="scanOrphanPayments()" style="display:none;padding:7px 14px;border-radius:8px;border:1px solid rgba(232,160,32,0.4);background:rgba(232,160,32,0.1);color:#E8C96A;cursor:pointer;font-family:inherit;font-size:12px;font-weight:800;white-space:nowrap;">🧹 فحص سجلات سداد يتيمة</button>
         </div>
         <div id="orphanPaymentsBox" style="display:none;background:rgba(232,160,32,0.08);border:1px solid rgba(232,160,32,0.3);border-radius:12px;padding:16px;margin-bottom:16px;"></div>
@@ -556,7 +556,7 @@ window.sentryOnLoad = function () {
         </div>
 
         <div style="background:rgba(61,170,112,0.08);border:1px solid rgba(61,170,112,0.25);border-radius:12px;padding:18px;margin-bottom:14px;">
-          <div style="font-weight:800;color:#7ECFA0;font-size:14px;margin-bottom:12px;">🏠 إيجارات العقود التي بدأت خلال الفترة</div>
+          <div style="font-weight:800;color:#7ECFA0;font-size:14px;margin-bottom:12px;">🏠 الإيجارات المستحقة خلال الفترة</div>
           <div id="customRentList" style="font-size:13px;"></div>
           <div style="border-top:1px solid rgba(61,170,112,0.25);margin-top:10px;padding-top:10px;font-weight:800;color:#7ECFA0;font-size:15px;" id="customRentTotal"></div>
         </div>
@@ -1490,30 +1490,103 @@ function findExistingPaymentEntry(aptId, leaseStart) {
   });
   return foundKey;
 }
-function getPaymentStatus(aptId, year, month, leaseStart) {
-  if (leaseStart) {
-    var existing = findExistingPaymentEntry(aptId, leaseStart);
-    if (existing) return existing.record;
+// ── أقساط العقد: الإيجار يُحصَّل كل شهر بشهره ──
+function leaseMonths(l) {
+  var n = /^\d+$/.test(String(l.months || '')) ? parseInt(l.months) : 1;
+  var span = (new Date(l.endDate) - new Date(l.startDate)) / 86400000;
+  return n > 1 && span > (n - 1) * 28 ? n : 1;
+}
+// تاريخ استحقاق القسط (يوم 31 يصير آخر يوم في الشهر الأقصر)
+function dueDate(startYMD, i) {
+  var y = parseInt(startYMD.slice(0, 4)), m = parseInt(startYMD.slice(5, 7)) - 1 + i, d = parseInt(startYMD.slice(8, 10));
+  return localYMD(new Date(y, m, Math.min(d, new Date(y, m + 1, 0).getDate())));
+}
+function leasePayments(aptId, leaseStart) {
+  var suffix = '_' + leaseStart;
+  return Object.keys(payments).filter(function(k) { return k.indexOf(aptId + '_') === 0 && k.slice(-suffix.length) === suffix; })
+    .map(function(k) { return payments[k]; }).filter(function(p) { return p && p.paid; });
+}
+// دُفعت المدة كلها مرة واحدة؟ عندها تُحسب كاملة في شهر بداية العقد
+function isPrepaid(aptId, l) {
+  return leasePayments(aptId, l.startDate).some(function(p) { return Number(p.amount) > 0 && Number(p.amount) >= Number(l.price); });
+}
+// أقساط العقد: [{ date, y, m, amount, no, of }]. مجموعها يساوي سعر العقد دائماً
+function leaseInstallments(aptId, l) {
+  var start = toYMD(l.startDate), price = Number(l.price) || 0, n = leaseMonths(l);
+  var mk = function(i, amount, of) {
+    var d = i ? dueDate(start, i) : start;
+    return { date: d, y: parseInt(d.slice(0, 4)), m: parseInt(d.slice(5, 7)), amount: amount, no: i + 1, of: of };
+  };
+  if (n === 1 || isPrepaid(aptId, l)) return [mk(0, price, 1)];
+  var count = n, rate = Math.round(price / n), ended = toYMD(l.endedAt);
+  if (ended && l.reason !== 'تجديد' && ended < toYMD(l.endDate)) {
+    // خرج قبل نهاية المدة: السعر المحفوظ هو المستحق فعلاً، ويُوزَّع على الأشهر التي سكنها
+    count = monthsStarted(l, ended);
+    var used = Math.max(1, Math.round((new Date(ended) - new Date(start)) / 86400000));
+    rate = Math.round((l.isRenewal || l.reason === 'نقل لشقة أخرى') ? price * 30 / used : price / count);
   }
-  var direct = payments[paymentKey(aptId, year, month, leaseStart)];
-  if (direct) return direct;
-  // توافق مع بيانات مسجّلة قبل هذا التحديث (كانت بدون ربط بتاريخ العقد)
-  return payments[aptId + '_' + year + '_' + month] || null;
+  var out = [], left = price;
+  for (var i = 0; i < count; i++) {
+    var a = i === count - 1 ? left : Math.min(rate, left);
+    out.push(mk(i, a, n)); left -= a;
+  }
+  return out;
+}
+// عدد أشهر العقد التي بدأت قبل اليوم المحدد (الشهر الأول محسوب دائماً)
+function monthsStarted(l, ymd) {
+  var start = toYMD(l.startDate), n = leaseMonths(l), k = 1;
+  while (k < n && dueDate(start, k) < ymd) k++;
+  return k;
+}
+// سجل السداد الذي يخص شهراً معيناً من العقد، مع مبلغ القسط وتاريخ استحقاقه
+function paymentSlot(aptId, year, month, leaseStart) {
+  var active = leases[aptId];
+  var l = !leaseStart ? null : (active && String(active.startDate) === String(leaseStart) ? active : findHistoryLease(aptId, leaseStart));
+  var existing = findExistingPaymentEntry(aptId, leaseStart);
+  var list = l && leaseMonths(l) > 1 && !isPrepaid(aptId, l) ? leaseInstallments(aptId, l) : null;
+  if (list) {
+    var ym = Number(year) * 12 + Number(month), pick = list[0];
+    list.forEach(function(x) { if (x.y * 12 + x.m <= ym) pick = x; });
+    var key = paymentKey(aptId, pick.y, pick.m, leaseStart), record = payments[key] || null;
+    // قسط أول سُجّل قديماً تحت شهر لا يخص أي قسط آخر
+    if (!record && pick.no === 1 && existing && !list.some(function(x) { return x.y === Number(existing.year) && x.m === Number(existing.month); })) {
+      return { year: existing.year, month: existing.month, record: existing.record, inst: pick };
+    }
+    return { year: pick.y, month: pick.m, record: record, inst: pick };
+  }
+  if (existing) return { year: existing.year, month: existing.month, record: existing.record, inst: null };
+  // توافق مع بيانات مسجّلة قبل ربط الدفعة بتاريخ العقد
+  return { year: year, month: month, inst: null,
+    record: payments[paymentKey(aptId, year, month, leaseStart)] || payments[aptId + '_' + year + '_' + month] || null };
+}
+function getPaymentStatus(aptId, year, month, leaseStart) { return paymentSlot(aptId, year, month, leaseStart).record; }
+// أقدم قسط مستحق لم يُسدَّد، أو آخر قسط مستحق إن سُدّد الكل
+function currentInstallment(aptId, l) {
+  var today = localYMD(new Date()), list = leaseInstallments(aptId, l);
+  var due = list.filter(function(x) { return x.date <= today; });
+  var unpaid = due.find(function(x) { var st = getPaymentStatus(aptId, x.y, x.m, l.startDate); return !(st && st.paid); });
+  return unpaid || due[due.length - 1] || list[0];
+}
+function isCurrentPaid(aptId, l) {
+  var c = currentInstallment(aptId, l), st = getPaymentStatus(aptId, c.y, c.m, l.startDate);
+  return !!(st && st.paid);
 }
 // ── فتح نافذة تأكيد/تعديل السداد: تسأل عن تاريخ الاستلام الفعلي والمبلغ بدل الافتراض التلقائي ──
 function openPaymentModal(aptId, year, month, defaultAmount, leaseStart) {
-  // لو فيه سجل دفعة موجود أصلاً لنفس العقد (بأي شهر)، نعدّل عليه بدل ما ننشئ سجل جديد بشهر مختلف
-  var existing = leaseStart ? findExistingPaymentEntry(aptId, leaseStart) : null;
-  if (existing) { year = existing.year; month = existing.month; }
+  // نعدّل سجل القسط نفسه إن كان موجوداً، بدل إنشاء سجل جديد بشهر مختلف
+  var slot = paymentSlot(aptId, year, month, leaseStart);
+  year = slot.year; month = slot.month;
+  if (slot.inst) defaultAmount = slot.inst.amount;
   var key = paymentKey(aptId, year, month, leaseStart);
   var current = payments[key];
   var isPaid = !!(current && current.paid);
-  var defaultDate = (isPaid && current.paidDate) ? current.paidDate.slice(0,10) : (leaseStart || new Date().toISOString().slice(0,10));
+  var defaultDate = (isPaid && current.paidDate) ? current.paidDate.slice(0,10) : ((slot.inst && slot.inst.date) || leaseStart || new Date().toISOString().slice(0,10));
   var defaultAmt = isPaid ? current.amount : defaultAmount;
 
   var html = '<div style="direction:rtl;">'
     + '<div style="background:rgba(61,170,112,0.08);border:1px solid rgba(61,170,112,0.2);border-radius:10px;padding:12px;margin-bottom:14px;font-size:12px;color:#8FA3B1;">'
     + 'حدّد تاريخ الاستلام الفعلي للمبلغ (الافتراضي = تاريخ بداية العقد، حسب سياسة استلام الإيجار مقدماً)، والمبلغ المستلم فعلياً.'
+    + (slot.inst ? '<br><b style="color:#E8C96A;">إيجار الشهر ' + slot.inst.no + ' من ' + slot.inst.of + '.</b> إن دفع النزيل المدة كلها مرة واحدة فاكتب المبلغ كاملاً في الشهر الأول.' : '')
     + '</div>'
     + '<div class="form-field"><label>تاريخ الاستلام الفعلي</label><input id="pm_date" type="date" value="' + defaultDate + '" style="width:100%;padding:9px 12px;border:1px solid rgba(201,168,76,0.2);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.04);color:#F0F4F8;outline:none;"></div>'
     + '<div class="form-field"><label>المبلغ المستلم (ريال)</label><input id="pm_amount" type="number" min="0" value="' + defaultAmt + '" style="width:100%;padding:9px 12px;border:1px solid rgba(201,168,76,0.2);border-radius:8px;font-family:inherit;font-size:14px;direction:rtl;background:rgba(255,255,255,0.04);color:#F0F4F8;outline:none;"></div>'
@@ -1595,10 +1668,10 @@ function getPreviousMeterReading(aptId, year, month) {
 }
 // القراءة المرجعية لبدء حساب استهلاك الشهر: آخر قراءة مسجّلة، أو قراءة الدخول إن لم تتوفر
 function getMeterBaseline(aptId, year, month) {
-  var prev = getPreviousMeterReading(aptId, year, month);
-  if (prev) return { elec: parseFloat(prev.elec || 0), water: parseFloat(prev.water || 0) };
-  var l = leases[aptId];
-  return { elec: parseFloat(l?.elecMeterIn || 0), water: parseFloat(l?.waterMeterIn || 0) };
+  var prev = getPreviousMeterReading(aptId, year, month), l = leases[aptId] || {};
+  // العداد لا يرجع، فالأكبر هو الأحدث: التجديد يصفّي ما قبله ويحفظ قراءته في العقد لا في القراءات الشهرية
+  return { elec:  Math.max(parseFloat((prev && prev.elec)  || 0), parseFloat(l.elecMeterIn  || 0)),
+           water: Math.max(parseFloat((prev && prev.water) || 0), parseFloat(l.waterMeterIn || 0)) };
 }
 // آخر قراءة مسجّلة لشقة معينة على الإطلاق (تُستخدم كقاعدة عند الإخلاء لتجنب الفوترة المضاعفة)
 function getLatestMeterReading(aptId) {
@@ -2017,8 +2090,7 @@ function renderStats() {
   const needsFollowupList = occupied.filter(function(a) {
     var l = leases[a.id];
     if (!l || !l.isRenewal) return false;
-    var st = getPaymentStatus(a.id, now2.getFullYear(), now2.getMonth()+1, l.startDate);
-    return !(st && st.paid);
+    return !isCurrentPaid(a.id, l);
   });
   var statCards = [
     { icon:"🏢", val: APARTMENTS.length, label:"إجمالي الشقق",    color:"#7FB3D9" },
@@ -2109,7 +2181,7 @@ function renderDashboardCharts() {
   // دائرة السداد
   var now = new Date(); var y = now.getFullYear(), m = now.getMonth()+1;
   var occ = APARTMENTS.filter(a => leases[a.id]);
-  var paid = occ.filter(a => { var st=getPaymentStatus(a.id,y,m,leases[a.id].startDate); return st&&st.paid; }).length;
+  var paid = occ.filter(a => isCurrentPaid(a.id, leases[a.id])).length;
   drawDonut('paymentChart', paid, occ.length, '#C9A84C', 'rgba(255,255,255,0.06)');
   var pl = document.getElementById('paymentLabel');
   if (pl) pl.textContent = occ.length>0 ? paid+' سدّد من '+occ.length : 'لا يوجد نزلاء';
@@ -2119,23 +2191,18 @@ function renderDashboardCharts() {
   var occ = APARTMENTS.filter(a => leases[a.id]);
   var fin = computeMonthFinance(y, m);
 
-  // استهلاك مسجّل بقراءة شهرية لعقد قائم ولم يُصفَّ بعد
-  var openUtil = 0, defP = getDefaultUtilPrices();
-  occ.forEach(function(a) {
-    var r = getLeaseLatestReading(a.id), l = leases[a.id];
-    if (!r || !l.elecMeterIn || !l.waterMeterIn) return;
-    openUtil += Math.max(0, parseFloat(r.elec || 0) - parseFloat(l.elecMeterIn) - 10) * defP.elec
-              + Math.max(0, parseFloat(r.water || 0) - parseFloat(l.waterMeterIn) - 2) * defP.water;
-  });
+  // كهرباء وماء الشهر: التصفيات، مع ما حُصّل بقراءة شهرية أو سُجّل يدوياً
+  var utilYER = fin.totalUtilYER + fin.incItems.reduce(function(t, e) {
+    return t + (e.currency === 'YER' && /كهرب|ماء|مياه/.test(e.note || '') ? Number(e.amount) : 0);
+  }, 0);
 
   var ms = document.getElementById('monthlySummary');
   if (ms) ms.innerHTML =
     '<div style="font-size:12px;color:#8FA3B1;margin-bottom:6px;">' + MONTHS_AR[m-1] + ' ' + y + '</div>'
-    + row_('إيجارات العقود التي بدأت هذا الشهر', fin.totalRent.toLocaleString()+' ﷼', '#F0F4F8')
+    + row_('إيجارات هذا الشهر', fin.totalRent.toLocaleString()+' ﷼', '#F0F4F8')
     + row_('✅ مسدّد', fin.collected.toLocaleString()+' ﷼', '#7ECFA0')
     + row_('⏳ غير مسدّد', fin.pending.toLocaleString()+' ﷼', fin.pending>0?'#FF8A8A':'#7ECFA0')
-    + row_('⚡ كهرباء وماء (تصفيات الشهر)', fin.utilItems.reduce(function(t,u){ return t+u.eb+u.wb; },0).toLocaleString()+' ﷼ي', '#E8C96A')
-    + (openUtil > 0 ? row_('⚡ استهلاك مقروء لم يُصفَّ', Math.round(openUtil).toLocaleString()+' ﷼ي', '#E8C96A') : '');
+    + row_('⚡ كهرباء وماء هذا الشهر', utilYER.toLocaleString()+' ﷼ي', '#E8C96A');
 
   // تنبيهات فورية
   var alerts = [];
@@ -2212,9 +2279,7 @@ function buildAptCard(apt) {
   // حساب حالة السداد مبكراً (يُستخدم في كرت النزيل وصف السداد معاً)
   let curIsPaid = false;
   if (l) {
-    const _now = new Date();
-    const _st = getPaymentStatus(apt.id, _now.getFullYear(), _now.getMonth()+1, l.startDate);
-    curIsPaid = !!(_st && _st.paid);
+    curIsPaid = isCurrentPaid(apt.id, l);
   }
   const needsFollowup = l && l.isRenewal && !curIsPaid;
 
@@ -2282,11 +2347,12 @@ function buildAptCard(apt) {
 
   let paymentHtml = '';
   if (l) {
-    const now = new Date();
-    const py = now.getFullYear(), pm = now.getMonth()+1;
+    const now = new Date(), inst = currentInstallment(apt.id, l);
+    const monthly = inst.of > 1; // عقد بأقساط شهرية: الشهر المعروض هو شهر القسط المستحق
+    const py = monthly ? inst.y : now.getFullYear(), pm = monthly ? inst.m : now.getMonth()+1;
     const isPaid = curIsPaid;
     const monthsAr = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
-    paymentHtml = `<div class="payment-row ${isPaid?'paid':'unpaid'}" onclick="togglePayment(${apt.id},${py},${pm},${l.price},'${l.startDate}')">
+    paymentHtml = `<div class="payment-row ${isPaid?'paid':'unpaid'}" onclick="togglePayment(${apt.id},${py},${pm},${inst.amount},'${l.startDate}')">
       <span>${isPaid ? '✅ مسدد إيجار ' : '⏳ لم يُسدد إيجار '}${monthsAr[pm-1]}</span>
       <span class="payment-toggle">${isPaid ? 'إلغاء' : 'تأكيد السداد'}</span>
     </div>`;
@@ -2641,8 +2707,12 @@ function proratedRent(l, now) {
   return { price: Math.min(agreed, Math.round(agreed / planned * used)), days: used };
 }
 // سياسة الإخلاء المبكر: العقد الأول لا يُرد منه شيء، والعقد المجدَّد يُرد فرق أيامه الباقية
-function vacateRent(l, now) {
-  return l.isRenewal ? proratedRent(l, now) : { price: Number(l.price) || 0, days: proratedRent(l, now).days };
+function vacateRent(aptId, l, now) {
+  if (l.isRenewal) return proratedRent(l, now);
+  var agreed = Number(l.price) || 0, n = leaseMonths(l), days = proratedRent(l, now).days;
+  if (n === 1 || isPrepaid(aptId, l) || now >= new Date(l.endDate)) return { price: agreed, days: days };
+  // عقد أول طويل يُحصَّل شهرياً: عليه الأشهر التي بدأت فقط
+  return { price: Math.min(agreed, Math.round(agreed / n) * monthsStarted(l, localYMD(now))), days: days };
 }
 function addDays(dateStr, n) {
   var d = new Date(dateStr);
@@ -2868,7 +2938,7 @@ function vacate(aptId) {
     + utilPriceFieldsHtml('vc', 'calcVacateCost(' + aptId + ')')
     + '<div id="vacateCostBox" style="display:none;margin-top:12px;padding:12px;background:rgba(61,170,112,0.1);border:1px solid rgba(61,170,112,0.25);border-radius:8px;font-size:13px;"></div>'
     + '</div>'
-    + vacateRentHtml(l)
+    + vacateRentHtml(aptId, l)
     + '<div style="display:flex;gap:10px;justify-content:flex-end;">'
     + '<button onclick="closeModal()" class="btn-cancel">إلغاء</button>'
     + '<button onclick="confirmVacate(' + aptId + ')" style="padding:10px 24px;border-radius:9px;border:none;background:linear-gradient(135deg,#E05252,#FF7070);color:#fff;cursor:pointer;font-weight:800;font-family:inherit;font-size:14px;">تأكيد الإخلاء</button>'
@@ -2876,11 +2946,18 @@ function vacate(aptId) {
   );
 }
 
-function vacateRentHtml(l) {
-  var agreed = Number(l.price) || 0, v = vacateRent(l, new Date());
-  var note = v.price < agreed
-    ? 'عقد مجدَّد أُخلي بعد ' + v.days + ' يوم: يُرد للنزيل ' + (agreed - v.price).toLocaleString() + ' ريال.'
-    : (!l.isRenewal && new Date() < new Date(l.endDate) ? 'العقد الأول: لا يُرد فرق الإيجار عند الإخلاء المبكر.' : 'لا فرق مستحق للرد.');
+// الفرق بين ما سدّده النزيل فعلاً والإيجار النهائي
+function rentBalanceText(aptId, l, finalPrice) {
+  var paid = leasePayments(aptId, l.startDate).reduce(function(t, p) { return t + (Number(p.amount) || 0); }, 0);
+  var diff = paid - finalPrice;
+  return 'المسدد المسجل: ' + paid.toLocaleString() + ' ريال. '
+    + (diff > 0 ? 'يُرد للنزيل: ' + diff.toLocaleString() + ' ريال.' : (diff < 0 ? 'باقٍ على النزيل: ' + (-diff).toLocaleString() + ' ريال.' : 'لا فرق.'));
+}
+function vacateRentHtml(aptId, l) {
+  var agreed = Number(l.price) || 0, v = vacateRent(aptId, l, new Date());
+  var early = new Date() < new Date(l.endDate);
+  var note = (!early ? '' : l.isRenewal ? 'عقد مجدَّد أُخلي بعد ' + v.days + ' يوم. '
+    : (v.price < agreed ? 'العقد الأول: عليه إيجار الأشهر التي بدأت. ' : 'العقد الأول: لا يُرد فرق الإيجار عند الإخلاء المبكر. ')) + rentBalanceText(aptId, l, v.price);
   return '<div style="padding:14px;background:rgba(201,168,76,0.07);border:1px solid rgba(201,168,76,0.25);border-radius:10px;margin-bottom:14px;">'
     + '<div style="font-weight:800;color:#E8C96A;margin-bottom:8px;font-size:13px;">🏠 الإيجار النهائي (ريال سعودي)</div>'
     + '<input id="vc_rent" type="number" min="0" max="' + agreed + '" value="' + v.price + '" style="width:100%;padding:8px 12px;border:1px solid rgba(201,168,76,0.3);border-radius:8px;font-family:inherit;font-size:14px;background:rgba(255,255,255,0.04);color:#F0F4F8;outline:none;text-align:right;">'
@@ -2927,13 +3004,13 @@ async function confirmVacate(aptId) {
   // الإيجار النهائي مقترح حسب سياسة الإخلاء المبكر، ويمكن تعديله في النافذة، ولا يزيد عن المتفق عليه
   var agreedPrice = Number(old.price) || 0;
   var rentEl = document.getElementById('vc_rent');
-  var finalPrice = rentEl && rentEl.value !== '' ? Number(rentEl.value) : vacateRent(old, new Date()).price;
+  var finalPrice = rentEl && rentEl.value !== '' ? Number(rentEl.value) : vacateRent(aptId, old, new Date()).price;
   if (!(finalPrice >= 0) || finalPrice > agreedPrice) {
     alert('⛔ الإيجار النهائي يجب أن يكون بين صفر و' + agreedPrice.toLocaleString() + ' ريال (المتفق عليه في العقد).');
     return;
   }
   var priceNote = finalPrice < agreedPrice
-    ? '\n\n⚠️ الإيجار النهائي ' + finalPrice.toLocaleString() + ' بدل ' + agreedPrice.toLocaleString() + ' ريال. المبلغ الذي يُرد للنزيل: ' + (agreedPrice - finalPrice).toLocaleString() + ' ريال.'
+    ? '\n\n⚠️ الإيجار النهائي ' + finalPrice.toLocaleString() + ' بدل ' + agreedPrice.toLocaleString() + ' ريال. ' + rentBalanceText(aptId, old, finalPrice)
     : '';
 
   if (!confirm('هل تريد فعلاً إخلاء شقة ' + aptId + ' من النزيل "' + (old.tenantName||'') + '"؟' + priceNote)) return;
@@ -3012,6 +3089,29 @@ async function confirmVacate(aptId) {
 
 
 // ── قراءة العداد الشهرية للنزلاء الحاليين ──
+// تحصيل قراءة شهرية: مبلغان في «دخل إضافي» بمعرّف ثابت، فإعادة الحفظ تعدّلهما ولا تكررهما
+function meterIncomeId(aptId, y, m, kind) { return 'mr_' + aptId + '_' + y + '_' + m + '_' + ((leases[aptId] || {}).startDate || '') + '_' + kind; }
+function fillSavedMeterAmounts(aptId, y, m) {
+  [['e', 'mr_eamt'], ['w', 'mr_wamt']].forEach(function(p) {
+    var el = document.getElementById(p[1]), saved = incomeEntries.find(function(x) { return x.id === meterIncomeId(aptId, y, m, p[0]); });
+    if (!el) return;
+    el.value = saved ? saved.amount : ''; el.dataset.manual = saved ? '1' : '';
+  });
+}
+async function saveMeterIncome(aptId, y, m, prices) {
+  var today = localYMD(new Date()), used = getUtilSettlements().usedIncome;
+  var typed = incomeEntries.find(function(e) {
+    var n = parseUtilNote(e.note);
+    return n && n.apt === String(aptId) && used.indexOf(e) === -1 && Math.abs(new Date(e.date) - new Date(today)) / 86400000 <= 15;
+  });
+  if (typed) { alert('ℹ️ يوجد دخل مسجّل يدوياً: «' + typed.note + '». حُفظت القراءة، ولم يُضف مبلغها حتى لا يتكرر.'); return; }
+  var rows = [['e', 'كهرباء', prices.elecAmt], ['w', 'ماء', prices.waterAmt]];
+  for (var i = 0; i < rows.length; i++) {
+    var id = meterIncomeId(aptId, y, m, rows[i][0]), old = incomeEntries.find(function(x) { return x.id === id; });
+    if (rows[i][2] > 0) await addIncomeEntry(old ? old.date : today, rows[i][2], 'YER', rows[i][1] + ' شقة ' + aptId + ' (قراءة شهرية ' + MONTHS_AR[m-1] + ' ' + y + ')', id);
+    else if (old) await deleteIncomeEntry(id);
+  }
+}
 function openMeterModal(aptId, year, month) {
   var apt = APARTMENTS.find(a => a.id === aptId);
   var l = leases[aptId];
@@ -3034,6 +3134,8 @@ function openMeterModal(aptId, year, month) {
     + '<div class="form-field"><label>قراءة الكهرباء (ك.و)</label><input id="mr_elec" type="number" min="0" value="' + (existing ? existing.elec : '') + '" oninput="calcMeterReadingCost(' + aptId + ')" placeholder="مثال: 12650"></div>'
     + '<div class="form-field"><label>قراءة الماء (وحدة)</label><input id="mr_water" type="number" min="0" value="' + (existing ? existing.water : '') + '" oninput="calcMeterReadingCost(' + aptId + ')" placeholder="مثال: 55"></div>'
     + '</div>'
+    + utilPriceFieldsHtml('mr', 'calcMeterReadingCost(' + aptId + ')')
+    + '<div style="font-size:12px;color:#7ECFA0;margin-bottom:8px;">عند الحفظ يُضاف المبلغان إلى دخل الشهر، ولا يُحسبان مرة ثانية عند الإخلاء أو التجديد.</div>'
     + '<div id="meterCostBox" style="display:none;margin-top:4px;padding:12px;background:rgba(61,170,112,0.1);border:1px solid rgba(61,170,112,0.25);border-radius:8px;font-size:13px;"></div>'
     + '</div>'
     + '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px;">'
@@ -3041,6 +3143,7 @@ function openMeterModal(aptId, year, month) {
     + '<button id="mr_save_btn" onclick="saveMeterReadingFromModal(' + aptId + ')" style="padding:10px 24px;border-radius:9px;border:none;background:linear-gradient(135deg,#C9A84C,#E8C96A);color:#0D1B2A;cursor:pointer;font-weight:800;font-family:inherit;font-size:14px;">حفظ القراءة</button>'
     + '</div>'
   );
+  fillSavedMeterAmounts(aptId, y, m);
   if (existing) setTimeout(function(){ calcMeterReadingCost(aptId); }, 50);
 }
 function switchMeterMonth(aptId) {
@@ -3051,6 +3154,7 @@ function switchMeterMonth(aptId) {
   document.getElementById('mr_baseline_bar').innerHTML = 'القراءة المرجعية (السابقة): كهرباء ' + (baseline.elec||0) + ' ك.و — ماء ' + (baseline.water||0) + ' وحدة';
   document.getElementById('mr_elec').value = existing ? existing.elec : '';
   document.getElementById('mr_water').value = existing ? existing.water : '';
+  fillSavedMeterAmounts(aptId, y, m);
   calcMeterReadingCost(aptId);
 }
 
@@ -3062,8 +3166,8 @@ function calcMeterReadingCost(aptId) {
   var baseline = getMeterBaseline(aptId, y, m);
   var elecNow  = parseFloat(document.getElementById('mr_elec')?.value  || 0);
   var waterNow = parseFloat(document.getElementById('mr_water')?.value || 0);
-  var elecPrice  = parseFloat(localStorage.getItem('kayan_elec_price')  || 1000);
-  var waterPrice = parseFloat(localStorage.getItem('kayan_water_price') || 15000);
+  var elecPrice  = parseFloat(document.getElementById('mr_eprice')?.value) || getDefaultUtilPrices().elec;
+  var waterPrice = parseFloat(document.getElementById('mr_wprice')?.value) || getDefaultUtilPrices().water;
   var FREE_ELEC = 10, FREE_WATER = 2;
   var box = document.getElementById('meterCostBox');
   if (!box) return;
@@ -3073,6 +3177,7 @@ function calcMeterReadingCost(aptId) {
   var elecBill  = Math.max(0, elecDiff  - FREE_ELEC)  * elecPrice;
   var waterBill = Math.max(0, waterDiff - FREE_WATER) * waterPrice;
   var total = elecBill + waterBill;
+  fillUtilAmounts('mr', elecBill, waterBill);
   box.style.display = 'block';
   box.innerHTML =
     '<div style="font-weight:800;color:#7ECFA0;margin-bottom:8px;">💡 استهلاك شهر ' + MONTHS_AR[m-1] + ' ' + y + ' (بالريال اليمني)</div>'
@@ -3091,6 +3196,7 @@ async function saveMeterReadingFromModal(aptId) {
   var elec  = parseFloat(document.getElementById('mr_elec')?.value  || 0);
   var water = parseFloat(document.getElementById('mr_water')?.value || 0);
   var baseline = getMeterBaseline(aptId, year, month);
+  if (!elec || !water) { alert('يرجى إدخال قراءة الكهرباء والماء معاً'); return; }
   if (elec && elec < baseline.elec) {
     alert('⛔ خطأ: قراءة الكهرباء المدخلة (' + elec + ') أقل من القراءة المرجعية للشهر السابق (' + baseline.elec + '). عداد الكهرباء لا يمكن أن يرجع للخلف — تحقق من الرقم أو صحّح قراءة الشهر السابق أولاً.');
     return;
@@ -3099,10 +3205,13 @@ async function saveMeterReadingFromModal(aptId) {
     alert('⛔ خطأ: قراءة الماء المدخلة (' + water + ') أقل من القراءة المرجعية للشهر السابق (' + baseline.water + '). عداد الماء لا يمكن أن يرجع للخلف — تحقق من الرقم أو صحّح قراءة الشهر السابق أولاً.');
     return;
   }
+  var mrPrices = readUtilPrices('mr');
+  if (!mrPrices) return;
   var mrBtn = document.getElementById('mr_save_btn');
   if (mrBtn) { mrBtn.disabled = true; mrBtn.textContent = '⏳ جارِ الحفظ على السحابة...'; }
   try {
     await saveMeterReading(aptId, year, month, elec, water);
+    await saveMeterIncome(aptId, year, month, mrPrices);
     logActivity('قراءة عداد شهرية', 'شقة ' + aptId + ' — كهرباء: ' + elec + ' ك.و، ماء: ' + water + ' وحدة (' + MONTHS_AR[month-1] + ' ' + year + ')');
     closeModal();
     render();
@@ -4586,8 +4695,9 @@ let incomeEntries = loadIncomeEntries();
 
 function genIncId() { return 'i_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8); }
 
-async function addIncomeEntry(dateStr, amount, currency, note) {
-  var entry = { id: genIncId(), date: dateStr, amount: Number(amount), currency: currency, note: note || '' };
+async function addIncomeEntry(dateStr, amount, currency, note, fixedId) {
+  if (fixedId) incomeEntries = incomeEntries.filter(function(e) { return e.id !== fixedId; });
+  var entry = { id: fixedId || genIncId(), date: dateStr, amount: Number(amount), currency: currency, note: note || '' };
   incomeEntries.push(entry);
   localStorage.setItem('kayan_income_entries', JSON.stringify(incomeEntries));
   try {
@@ -4639,7 +4749,7 @@ function initCustomReportDefaults() {
 }
 
 // ── الحساب المالي الموحّد: مصدر واحد لكل الشاشات والتقارير والإقفال ──
-// الإيجار: قيمة العقود التي بدأت داخل الفترة، والعقد يُحسب مرة واحدة في شهر بدايته.
+// الإيجار: عقد الشهر أو الأيام يُحسب في تاريخ بدايته، والعقد الطويل يُحسب كل شهر بشهره (إلا إذا دُفع كله مقدماً).
 // الكهرباء والماء: مبالغ التصفية عند الإخلاء أو التجديد أو النقل، بتاريخ التصفية.
 function toYMD(v) {
   if (!v) return '';
@@ -4652,7 +4762,7 @@ function monthRange(y, m) {
 function parseUtilNote(note) {
   var t = String(note || '').replace(/[٠-٩]/g, function(d){ return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); });
   var e = /كهرب/.test(t), w = /ماء|مياه/.test(t);
-  if (!e && !w) return null;
+  if ((!e && !w) || /قراءة شهرية/.test(t)) return null; // القراءة الشهرية تحصيل مستقل، لا تصفية
   var a = t.match(/شق[ةه]\s*(?:رقم\s*)?(\d+)/);
   return { elec: e, water: w, apt: a ? a[1] : null };
 }
@@ -4697,6 +4807,7 @@ function getUtilSettlements() {
     if (p.n.elec) p.u.manualElec = true;
     if (p.n.water) p.u.manualWater = true;
   });
+  out.usedIncome = used;
   out.forEach(function(u) { u.counted = (u.manualElec ? 0 : u.eb) + (u.manualWater ? 0 : u.wb); });
   return out;
 }
@@ -4706,14 +4817,14 @@ function computeFinance(from, to) {
     utilItems: [], excludedUtil: [], totalUtilYER: 0,
     expItems: [], totalExpSAR: 0, totalExpYER: 0, incItems: [], totalManualIncYER: 0, totalIncSAR: 0 };
   var addRent = function(a, l, active) {
-    var start = toYMD(l.startDate);
-    if (!inRange(start)) return;
-    var st = getPaymentStatus(a.id, parseInt(start.slice(0, 4)), parseInt(start.slice(5, 7)), l.startDate);
-    var price = Number(l.price) || 0, paid = !!(st && st.paid);
-    r.rentItems.push({ apt: a.number, aptId: a.id, startDate: l.startDate, name: l.tenantName, price: price,
-      active: active, contractNum: l.contractNum || '', paid: paid });
-    r.totalRent += price;
-    if (paid) r.collected += price; else r.pending += price;
+    leaseInstallments(a.id, l).forEach(function(x) {
+      if (!inRange(x.date)) return;
+      var st = getPaymentStatus(a.id, x.y, x.m, l.startDate), paid = !!(st && st.paid);
+      r.rentItems.push({ apt: a.number, aptId: a.id, startDate: l.startDate, date: x.date, name: l.tenantName, price: x.amount,
+        part: x.of > 1 ? ' (شهر ' + x.no + ' من ' + x.of + ')' : '', active: active, contractNum: l.contractNum || '', paid: paid });
+      r.totalRent += x.amount;
+      if (paid) r.collected += x.amount; else r.pending += x.amount;
+    });
   };
   APARTMENTS.forEach(function(a) { if (leases[a.id]) addRent(a, leases[a.id], true); });
   APARTMENTS.forEach(function(a) { (history[a.id] || []).forEach(function(h) { addRent(a, h, false); }); });
@@ -4773,7 +4884,7 @@ function computeCustomReportData() {
   if (!fromVal || !toVal) return null;
   var r = computeFinance(fromVal, toVal);
   r.fromVal = fromVal; r.toVal = toVal;
-  r.rentItems = r.rentItems.map(function(x) { return { apt: x.apt, tenant: x.name, date: x.startDate, amount: x.price, paid: x.paid }; });
+  r.rentItems = r.rentItems.map(function(x) { return { apt: x.apt, tenant: x.name + x.part, date: x.date, amount: x.price, paid: x.paid }; });
   r.rentItems.sort(function(a, b) { return new Date(a.date) - new Date(b.date); });
   return r;
 }
@@ -4787,7 +4898,7 @@ function renderCustomReport() {
   if (!data || !rentListEl) return;
 
   rentListEl.innerHTML = data.rentItems.length === 0
-    ? '<div style="color:#8FA3B1;padding:8px 0;">لا توجد عقود بدأت ضمن هذه الفترة</div>'
+    ? '<div style="color:#8FA3B1;padding:8px 0;">لا توجد إيجارات مستحقة ضمن هذه الفترة</div>'
     : data.rentItems.map(function(r) {
         var dstr = new Date(r.date).toLocaleDateString('ar-EG');
         return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(61,170,112,0.1);">'
@@ -4901,8 +5012,8 @@ function buildCustomReportHTML() {
     + '</style></head><body>'
     + '<div class="header"><h1>كيان للشقق المفروشة</h1><p style="color:#555;font-size:11px;margin:2px 0;">اليمن - تعز - وادي الدحي | جوال: 739970539</p>'
     + '<div style="font-size:18px;font-weight:800;color:#1B3A5C;margin-top:8px;">تقرير فترة مخصصة — ' + fromStr + ' إلى ' + toStr + '</div></div>'
-    + '<div class="section">الإيجارات (العقود التي بدأت خلال الفترة)</div>'
-    + '<table><thead><tr><th>الشقة</th><th>المستأجر</th><th>بداية العقد</th><th>المبلغ</th></tr></thead><tbody>'
+    + '<div class="section">الإيجارات المستحقة خلال الفترة</div>'
+    + '<table><thead><tr><th>الشقة</th><th>المستأجر</th><th>الاستحقاق</th><th>المبلغ</th></tr></thead><tbody>'
     + (data.rentItems.length === 0 ? '<tr><td colspan="4" style="text-align:center;color:#888;">لا توجد عقود</td></tr>' : data.rentItems.map(function(r){ return '<tr><td>شقة ' + r.apt + '</td><td>' + escHtml(r.tenant) + '</td><td>' + new Date(r.date).toLocaleDateString('ar-EG') + '</td><td>' + r.amount.toLocaleString() + ' ﷼س</td></tr>'; }).join(''))
     + '</tbody></table>'
     + '<div class="total">إجمالي الإيجارات: ' + data.totalRent.toLocaleString() + ' ريال سعودي</div>'
@@ -4973,7 +5084,7 @@ async function closeAndArchivePeriod() {
   var toStr   = new Date(data.toVal).toLocaleDateString('ar-EG');
 
   var msg = 'تأكيد إغلاق وترحيل الفترة من ' + fromStr + ' إلى ' + toStr + '؟\n\n'
-    + 'الإيجارات (حسب بداية العقد): ' + data.totalRent.toLocaleString() + ' ﷼س\n'
+    + 'الإيجارات: ' + data.totalRent.toLocaleString() + ' ﷼س\n'
     + (data.totalIncSAR>0 ? ('دخل إضافي (سعودي): ' + data.totalIncSAR.toLocaleString() + ' ﷼س\n') : '')
     + 'المصاريف السعودية: ' + data.totalExpSAR.toLocaleString() + ' ﷼س\n'
     + ((data.totalExpYER>0 || data.totalIncYER>0) ? ('صافي الريال اليمني: ' + data.totalIncYER.toLocaleString() + ' دخل − ' + data.totalExpYER.toLocaleString() + ' مصروف (بسعر ' + rate + ' = ' + yerInSar.toLocaleString(undefined,{maximumFractionDigits:0}) + ' ﷼س)\n') : '')
@@ -5144,7 +5255,7 @@ function renderReport() {
     : rentItems.map(function(r){
       var isPaid=r.paid;
       return '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid rgba(61,170,112,0.1);">'
-      +'<span style="color:#F0F4F8;">شقة '+r.apt+' — '+escHtml(r.name)+(r.contractNum?' <span style="font-size:10px;color:#8FA3B1;">عقد#'+escHtml(r.contractNum)+'</span>':'')+(r.active?' <span style="font-size:10px;background:rgba(61,170,112,0.2);color:#7ECFA0;padding:2px 6px;border-radius:4px;">نشط</span>':'')+'</span>'
+      +'<span style="color:#F0F4F8;">شقة '+r.apt+' — '+escHtml(r.name)+r.part+(r.contractNum?' <span style="font-size:10px;color:#8FA3B1;">عقد#'+escHtml(r.contractNum)+'</span>':'')+(r.active?' <span style="font-size:10px;background:rgba(61,170,112,0.2);color:#7ECFA0;padding:2px 6px;border-radius:4px;">نشط</span>':'')+'</span>'
       +'<span style="display:flex;align-items:center;gap:8px;">'
       +'<span style="font-weight:800;color:#7ECFA0;">'+r.price.toLocaleString()+' ﷼س</span>'
       +'<button onclick="togglePayment('+r.aptId+','+y+','+m+','+r.price+',\''+r.startDate+'\')" style="padding:3px 10px;border-radius:14px;font-size:11px;font-weight:800;border:1px solid '+(isPaid?'rgba(61,170,112,0.4);background:rgba(61,170,112,0.15);color:#7ECFA0':'rgba(232,160,32,0.4);background:rgba(232,160,32,0.12);color:#E8C96A')+';cursor:pointer;font-family:inherit;">'+(isPaid?'✅ مسدد':'⏳ غير مسدد')+'</button>'
@@ -5360,7 +5471,7 @@ function buildReportHTML() {
     + '<div style="font-size:18px;font-weight:800;color:#1B3A5C;margin-top:8px;">تقرير الأرباح والخسائر — '+monthName+' '+y+'</div></div>'
     + '<div class="section">إيرادات الإيجارات (ريال سعودي)</div>'
     + '<table><thead><tr><th>الشقة</th><th>المستأجر</th><th>الإيجار</th><th>حالة السداد</th></tr></thead><tbody>'
-    + (rentItems.length===0 ? '<tr><td colspan="4" style="text-align:center;color:#888;">لا توجد إيجارات</td></tr>' : rentItems.map(function(r){ return '<tr><td>شقة '+r.apt+'</td><td>'+escHtml(r.name)+'</td><td>'+r.price.toLocaleString()+' ﷼س</td><td style="color:'+(r.paid?'#2D8A5E':'#C0392B')+';font-weight:800;">'+(r.paid?'✅ مسدد':'⏳ غير مسدد')+'</td></tr>'; }).join(''))
+    + (rentItems.length===0 ? '<tr><td colspan="4" style="text-align:center;color:#888;">لا توجد إيجارات</td></tr>' : rentItems.map(function(r){ return '<tr><td>شقة '+r.apt+'</td><td>'+escHtml(r.name)+r.part+'</td><td>'+r.price.toLocaleString()+' ﷼س</td><td style="color:'+(r.paid?'#2D8A5E':'#C0392B')+';font-weight:800;">'+(r.paid?'✅ مسدد':'⏳ غير مسدد')+'</td></tr>'; }).join(''))
     + '</tbody></table>'
     + '<div class="total">الإجمالي: '+totalRentSAR.toLocaleString()+' ريال سعودي'
     + ' &nbsp;|&nbsp; محصَّل: '+rentItems.filter(function(r){return r.paid;}).reduce(function(s,r){return s+r.price;},0).toLocaleString()
