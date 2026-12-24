@@ -19,6 +19,7 @@ const code = [
   cut('async function deleteOrphanPaymentByKey', '// ── البحث في السجل'),
   cut('function localYMD', '\n}\n') + '\n}\n',
   cut('function depositOf', '\n}\n') + '\n}\n',
+  cut('var AGREED_RENT_LABEL', 'async function confirmVacate'),                 // الإيجار الأصلي المحفوظ مع الإخلاء
   cut('function findHistoryLease', 'function printHistoryContract'),          // التراجع عن الإخلاء
   cut('async function saveNewTenant', '// ── نقل نزيل'),                      // التأجير الجديد
   cut('async function closeAndArchivePeriod', 'function renderClosureHistory') // إقفال الفترة والشهر
