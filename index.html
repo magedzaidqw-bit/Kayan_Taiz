@@ -2930,6 +2930,23 @@ function calcVacateCost(aptId) {
     + '<div style="font-size:15px;font-weight:800;color:#7ECFA0;border-top:1px solid rgba(61,170,112,0.3);padding-top:8px;">الإجمالي: ' + total.toLocaleString() + ' ريال يمني</div>';
 }
 
+// الإيجار المتفق عليه يُحفظ سطراً في ملاحظات السجل عند خصم مبلغ مردود، ليعود كاملاً إن تم التراجع عن الإخلاء
+var AGREED_RENT_LABEL = 'الإيجار قبل الإخلاء (ريال سعودي): ';
+function withAgreedRent(notes, agreed) {
+  var clean = splitAgreedRent(notes).notes;
+  return (clean ? clean + '\n' : '') + AGREED_RENT_LABEL + agreed;
+}
+function splitAgreedRent(notes) {
+  var agreed = null;
+  var kept = String(notes || '').split('\n').filter(function(line) {
+    if (line.indexOf(AGREED_RENT_LABEL) !== 0) return true;
+    var n = parseFloat(line.slice(AGREED_RENT_LABEL.length));
+    if (n > 0) agreed = n;
+    return false;
+  });
+  return { agreed: agreed, notes: kept.join('\n') };
+}
+
 async function confirmVacate(aptId) {
   var old = leases[aptId];
   if (!old) { closeModal(); return; }
@@ -2969,6 +2986,7 @@ async function confirmVacate(aptId) {
   var vNow = new Date();
   var histEntry = { ...old,
     price: finalPrice,
+    notes: finalPrice < agreedPrice ? withAgreedRent(old.notes, agreedPrice) : (old.notes || ''),
     endedAt: vNow.toISOString(), reason: 'إخلاء',
     elecMeterOut: elecOut,
     waterMeterOut: waterOut,
@@ -2982,7 +3000,7 @@ async function confirmVacate(aptId) {
     tenant_id_type: old.tenantIdType || 'بطاقة شخصية', tenant_phone: old.tenantPhone || '',
     nationality: old.nationality || '', companions: parseInt(old.companions) || 0,
     deposit: depositOf(old.deposit), start_date: old.startDate || null, end_date: old.endDate || null,
-    duration: String(old.months || '1'), price: parseFloat(finalPrice) || 0, reason: 'إخلاء', notes: old.notes || '',
+    duration: String(old.months || '1'), price: parseFloat(finalPrice) || 0, reason: 'إخلاء', notes: histEntry.notes,
     contract_num: old.contractNum || null, elec_meter_in: old.elecMeterIn || null, water_meter_in: old.waterMeterIn || null,
     elec_meter_out: elecOut || null, water_meter_out: waterOut || null,
     tenant_rating: old.tenantRating || 'ok', rating_note: old.ratingNote || '',
@@ -3533,10 +3551,15 @@ async function undoVacate(aptId, startDate) {
     alert('⚠️ ما يمكن التراجع — شقة ' + aptId + ' فيها نزيل حالي نشط الآن ("' + leases[aptId].tenantName + '"). لازم تخلي الشقة أول قبل ما ترجع هذا النزيل.');
     return;
   }
-  if (!confirm('هل تريد التراجع عن إخلاء "' + rec.tenantName + '" من شقة ' + aptId + '؟ (سيرجع نزيل نشط بالشقة من جديد)')) return;
+  // السجلات الأقدم من هذا الإصلاح لا تحمل الإيجار الأصلي، فيُعرض الرقم على المستخدم ليصححه إن لزم
+  var original = splitAgreedRent(rec.notes);
+  var backPrice = original.agreed || Number(rec.price) || 0;
+  if (!confirm('هل تريد التراجع عن إخلاء "' + rec.tenantName + '" من شقة ' + aptId + '؟ (سيرجع نزيل نشط بالشقة من جديد)'
+    + '\n\nسيعود العقد بإيجار ' + backPrice.toLocaleString() + ' ريال.'
+    + (original.agreed ? '' : ' إن كان المتفق عليه غير ذلك فعدّله من بيانات النزيل بعد التراجع.'))) return;
 
   // إزالة الحقول الخاصة بالإخلاء وإرجاعه كعقد نشط
-  var restored = { ...rec };
+  var restored = { ...rec, price: backPrice, notes: original.notes };
   delete restored.endedAt;
   delete restored.reason;
   delete restored.recordId;

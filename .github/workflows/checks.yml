@@ -1,0 +1,29 @@
+# يفحص الحسابات فقط: لا ينشر شيئاً ولا يتصل بقاعدة الإنتاج، وكل البيانات وهمية.
+name: فحص الحسابات
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright==1.63.0 && playwright install --with-deps chromium
+      - name: الفحوص
+        run: |
+          rc=0
+          for t in tests/*.mjs; do echo "== $t"; node "$t" || rc=1; done
+          for t in tests/*.py; do echo "== $t"; python "$t" || rc=1; done
+          exit $rc
