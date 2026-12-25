@@ -1901,9 +1901,12 @@ function confirmSendHandover(aptId) {
   window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(msg), '_blank');
 }
 
+// العقد الذي يبدأ في يوم لا يوجد في شهر النهاية (31 يناير) ينتهي في آخر يوم من ذلك الشهر، لا في أول الشهر التالي
 function addMonths(dateStr, n) {
-  const d = new Date(dateStr);
-  d.setMonth(d.getMonth() + Number(n));
+  const d = new Date(dateStr), day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + Number(n));
+  d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
   return d.toISOString().slice(0, 10);
 }
 function daysUntil(dateStr) {
