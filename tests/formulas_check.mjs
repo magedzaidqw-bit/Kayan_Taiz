@@ -128,12 +128,30 @@ await ok('التجديد: الأيام بلا زيادة، والأشهر × ا�
 });
 
 // ── أخطاء معروفة ──
-await known('التراجع عن إخلاء رُدّ فيه مبلغ: العقد يعود بالإيجار المخفَّض لا الأصلي (1400 تصير 700)', async () => {
-  const e = boot(); e.set({ leases: { 1: L('2026-11-23', '2027-01-23', 1400, { months: '2', elecMeterIn: '1', waterMeterIn: '1' }) }, history: {}, payments: {}, expenseEntries: [], incomeEntries: [], meterReadings: {} });
-  e.ev("supaRequest = async function(){ return []; }; supaFetch = async function(){ return []; }; saveDataSync = async function(){ return true; }; kayanFlush = async function(){}; deleteFromSupabase = async function(){ return true; }; logActivity = function(){}; render = function(){}; closeModal = function(){}");
-  for (const [k, v] of Object.entries({ vc_rent: 700, vc_elec: 100, vc_water: 10, vc_eprice: 1000, vc_wprice: 15000, vc_eamt: 0, vc_wamt: 0 })) e.el(k).value = String(v);
-  await e.ev('confirmVacate(1)'); if (e.ev('history[1].length') !== 1 || e.ev('history[1][0].price') !== 700) throw new Error('الإخلاء لم يتم: ' + e.alerts.join(' | '));
-  await e.ev("undoVacate(1,'2026-11-23')"); if (!e.ev('leases[1]')) throw new Error('التراجع لم يتم'); assert.equal(e.ev('Number(leases[1].price)'), 1400);
+const vacated = async (rent, notes) => {
+  const e = boot(); e.set({ leases: { 1: L('2026-11-23', '2027-01-23', 1400, { aptId: 1, months: '2', elecMeterIn: '1', waterMeterIn: '1', notes }) }, history: {}, payments: {}, expenseEntries: [], incomeEntries: [], meterReadings: {} });
+  e.ev("var sent = null; supaRequest = async function(p, o){ sent = o.body.p_hist; return []; }; supaFetch = async function(){ return []; }; saveDataSync = async function(){ return true; }; kayanFlush = async function(){}; deleteFromSupabase = async function(){ return true; }; logActivity = function(){}; render = function(){}; closeModal = function(){}");
+  for (const [k, v] of Object.entries({ vc_rent: rent, vc_elec: 100, vc_water: 10, vc_eprice: 1000, vc_wprice: 15000, vc_eamt: 0, vc_wamt: 0 })) e.el(k).value = String(v);
+  await e.ev('confirmVacate(1)'); if (e.ev('history[1].length') !== 1 || e.ev('history[1][0].price') !== rent) throw new Error('الإخلاء لم يتم: ' + e.alerts.join(' | '));
+  return e;
+};
+const back = async e => { await e.ev("undoVacate(1,'2026-11-23')"); if (!e.ev('leases[1]')) throw new Error('التراجع لم يتم'); return [e.ev('Number(leases[1].price)'), e.ev('leases[1].notes'), e.ev('history[1].length')]; };
+await ok('التراجع عن إخلاء رُدّ فيه مبلغ: يعود الإيجار الأصلي والملاحظات كما كانت، ويصح من السحابة أيضاً', async () => {
+  for (const notes of ['', 'ملاحظة أولى\nوثانية']) {
+    const e = await vacated(700, notes); assert.equal(e.ev('sent.price'), 700); assert.equal(e.ev('sent.notes'), e.ev('history[1][0].notes')); // ما يصل السحابة هو ما يبقى في الجهاز
+    assert.deepEqual(await back(e), [1400, notes, 0]);
+  }
+});
+await ok('الإخلاء بلا رد لا يغيّر الملاحظات، والرد الكامل (صفر) يعود بالأصل', async () => {
+  const e = await vacated(1400, 'ملاحظة'); assert.equal(e.ev('history[1][0].notes'), 'ملاحظة'); assert.deepEqual(await back(e), [1400, 'ملاحظة', 0]);
+  assert.deepEqual(await back(await vacated(0, '')), [1400, '', 0]);
+});
+await ok('إخلاء ثم تراجع ثم إخلاء: لا يتكرر سطر الإيجار الأصلي', async () => {
+  const e = await vacated(700, ''); await back(e); await e.ev('confirmVacate(1)');
+  assert.equal(e.ev('history[1][0].notes').split('\n').length, 1); assert.deepEqual(await back(e), [1400, '', 0]);
+});
+await ok('إخلاء قديم بلا إيجار أصلي محفوظ: يعود بالمسجّل دون اختراع رقم', async () => {
+  const e = await vacated(700, ''); e.ev("history[1][0].notes = ''"); assert.deepEqual(await back(e), [700, '', 0]);
 });
 await known('عقد شهر يبدأ 31 يناير ينتهي 3 مارس بدل آخر فبراير', () => assert.equal(boot().ev("addMonths('2027-01-31',1)"), '2027-02-28'));
 
